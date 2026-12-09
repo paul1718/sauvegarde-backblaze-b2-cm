@@ -46,17 +46,6 @@ def normalize_b2_url(raw_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, encoded_path, parts.query, parts.fragment))
 
 
-def is_tav_folder(excel_dossier_name: str, folder_path: Optional[Path] = None) -> bool:
-    """
-    Vérifie si le nom du dossier commence par 'TAV' (insensible à la casse).
-    """
-    if excel_dossier_name.strip().upper().startswith("TAV"):
-        return True
-    if folder_path is not None and folder_path.name.strip().upper().startswith("TAV"):
-        return True
-    return False
-
-
 def resolve_matching_folder(parent_dir: Path, excel_dossier_name: str) -> Optional[Path]:
     """
     Recherche dans `parent_dir` le dossier correspondant à `excel_dossier_name` :
@@ -125,8 +114,8 @@ class UploadCancelledError(Exception):
 class B2UploaderService:
     """
     Service gérant la connexion à Backblaze B2, la résolution des dossiers par préfixe,
-    la gestion de l'image standard pour les dossiers 'TAV' vides, la comparaison/mise à jour
-    intelligente des dossiers déjà sauvegardés, et la pause/reprise automatique sur coupure Internet.
+    la comparaison/mise à jour intelligente des dossiers déjà sauvegardés,
+    et la pause/reprise automatique sur coupure Internet.
     """
 
     def __init__(
@@ -293,45 +282,6 @@ class B2UploaderService:
             pass
         return existing
 
-    def ensure_tav_standard_image_url(self, image_path_or_url: str) -> str:
-        """
-        Garantit l'obtention d'un lien public unique et permanent pour l'image standard
-        destinée aux dossiers vides commençant par 'TAV' :
-        - Si `image_path_or_url` est déjà une URL HTTP(S), la retourne directement.
-        - Si c'est un fichier image local, vérifie s'il est déjà dans `_Image_Standard_TAV/` sur B2
-          (même taille) ; sinon le téléverse une seule fois pour toutes et retourne son URL publique.
-        """
-        val = image_path_or_url.strip()
-        if not val:
-            raise ValueError(
-                "Aucune image standard TAV n'est configurée. Veuillez sélectionner l'image standard pour les dossiers TAV vides."
-            )
-
-        if val.lower().startswith(("http://", "https://")):
-            return val
-
-        local_img = Path(val)
-        if not local_img.exists() or not local_img.is_file():
-            raise FileNotFoundError(f"Le fichier d'image standard TAV est introuvable : {val}")
-
-        b2_key = f"_Image_Standard_TAV/{local_img.name}"
-        existing_std = self._fetch_existing_b2_files_detailed("_Image_Standard_TAV")
-        local_size = local_img.stat().st_size
-
-        if b2_key in existing_std and existing_std[b2_key]["size"] == local_size:
-            raw_url = self.bucket.get_download_url(b2_key)
-            return normalize_b2_url(raw_url)
-
-        self._log(f"Téléversement initial de l'image standard TAV ('{local_img.name}') sur Backblaze B2...", "INFO")
-        url, _ = self._upload_single_file_resilient(
-            local_path=local_img,
-            b2_key=b2_key,
-            existing_b2_files={},
-            local_journal_files={},
-        )
-        self._log(f"✔ Image standard TAV enregistrée sur B2 : {url}", "SUCCESS")
-        return url
-
     def _upload_single_file_resilient(
         self,
         local_path: Path,
@@ -416,11 +366,14 @@ class B2UploaderService:
         local_journal_files: Optional[Dict[str, Any]] = None,
         on_file_uploaded: Optional[Callable[[int, Path, str, str], None]] = None,
         on_root_links_updated: Optional[Callable[[List[str], List[str], int, int], None]] = None,
+        include_subfolder_videos: bool = False,
     ) -> Tuple[List[str], List[str], int, int, str]:
         """
         Compare le dossier source local `folder_path` avec le dossier sauvegardé sur B2 :
         - Si le dossier est déjà sauvegardé et 100% identique sur B2 : ne fait aucun téléversement,
-          mais génère et retourne les liens des images et vidéos racine pour l'Excel final (`sync_state = "identical"`).
+          mais génère et retourne les liens des images racine (max 10) et vidéos (max 5, avec
+          complément optionnel depuis les sous-dossiers si `include_subfolder_videos=True` et
+          que le quota de 5 vidéos n'est pas atteint dans le dossier principal) (`sync_state = "identical"`).
         - Si le dossier a changé (nouveaux fichiers, fichiers modifiés ou fichiers supprimés localement) :
           met à jour le dossier sauvegardé sur B2 et retourne les liens pour l'Excel final (`sync_state = "updated"`).
         - Si c'est un nouveau dossier sur B2 : téléverse tout et retourne les liens (`sync_state = "created"`).
@@ -514,6 +467,9 @@ class B2UploaderService:
                 elif ext in VIDEO_EXTENSIONS and len(root_video_links) < 5:
                     root_video_links.append(url)
                     root_updated = True
+            elif include_subfolder_videos and ext in VIDEO_EXTENSIONS and len(root_video_links) < 5:
+                root_video_links.append(url)
+                root_updated = True
 
             if on_file_uploaded:
                 on_file_uploaded(file_size, local_path, b2_key, url)

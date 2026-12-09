@@ -10,7 +10,6 @@ from excel_manager import ExcelManager, ALL_STANDARD_COLUMNS
 from b2_uploader import (
     B2UploaderService,
     resolve_matching_folder,
-    is_tav_folder,
 )
 from generate_icon import create_app_icon
 
@@ -120,21 +119,17 @@ def run_tests() -> None:
         )
 
         print("3. Test des dossiers vides et de la coloration en ROUGE de 'Dossier vide'...")
-        std_img_file = parent / "image_standard_unique.jpg"
-        std_img_file.write_bytes(b"standard_image_bytes_12345")
-        std_url = uploader.ensure_tav_standard_image_url(str(std_img_file))
-
-        # Dossier TAV_999 vide -> Image standard + "Dossier vide" en rouge
+        # Dossier TAV_999 vide -> Aucun lien + "Dossier vide" en rouge
         ExcelManager.update_row_links(
             excel_path=str(excel_path),
             row_index=folders[2]["row_index"],
             dossier_name="TAV_999",
-            image_links=[std_url],
+            image_links=[],
             video_links=[],
             status="Dossier vide",
         )
 
-        # Dossier Anniversaire vide (non TAV) -> Aucun lien + "Dossier vide" en rouge
+        # Dossier Anniversaire vide -> Aucun lien + "Dossier vide" en rouge
         ExcelManager.update_row_links(
             excel_path=str(excel_path),
             row_index=folders[3]["row_index"],
@@ -168,7 +163,7 @@ def run_tests() -> None:
         assert "E51B23" in str(cell_statut_tav.font.color.rgb), f"Couleur obtenue : {cell_statut_tav.font.color.rgb}"
         assert cell_statut_other.value == "Dossier vide"
         assert "E51B23" in str(cell_statut_other.font.color.rgb)
-        assert ws.cell(row=4, column=col_map["Image_1"]).value == std_url
+        assert ws.cell(row=4, column=col_map["Image_1"]).value is None
         assert ws.cell(row=5, column=col_map["Image_1"]).value is None
         wb.close()
         print("   -> OK : Fichier Excel unique, préservation des données, mise à jour/suppression de liens et 'Dossier vide' en rouge validés !")
@@ -305,6 +300,69 @@ def run_tests() -> None:
         assert res_tv_exact_num is not None and res_tv_exact_num.name == "TV42505948"
 
         print("   -> OK : Règle de l'espace obligatoire après chaque préfixe validée à 100% sur TOUS les exemples !")
+
+        print("7. Test de l'option vidéos sous-dossiers (complément jusqu'à 5 vidéos uniquement, jamais pour les images)...")
+        vid_test_dir = parent / "Dossier_Videos_Test"
+        vid_sub1 = vid_test_dir / "SousDossier_A"
+        vid_sub2 = vid_test_dir / "SousDossier_B"
+        vid_sub1.mkdir(parents=True)
+        vid_sub2.mkdir(parents=True)
+
+        # 1 image racine + 2 images sous-dossier (les images sous-dossier ne doivent JAMAIS être ajoutées aux liens)
+        (vid_test_dir / "img_root1.jpg").write_bytes(b"img_r1")
+        (vid_sub1 / "img_sub1.jpg").write_bytes(b"img_s1")
+        (vid_sub2 / "img_sub2.jpg").write_bytes(b"img_s2")
+
+        # 2 vidéos racine + 4 vidéos réparties dans les sous-dossiers
+        (vid_test_dir / "v_root1.mp4").write_bytes(b"v_r1")
+        (vid_test_dir / "v_root2.mp4").write_bytes(b"v_r2")
+        (vid_sub1 / "v_sub1.mp4").write_bytes(b"v_s1")
+        (vid_sub1 / "v_sub2.mp4").write_bytes(b"v_s2")
+        (vid_sub2 / "v_sub3.mp4").write_bytes(b"v_s3")
+        (vid_sub2 / "v_sub4.mp4").write_bytes(b"v_s4")
+
+        uploader_vid = B2UploaderService("k", "a", "b")
+        uploader_vid.bucket = FakeB2Bucket()
+
+        # 7a) Option désactivée : uniquement les 2 vidéos racine
+        imgs_off, vids_off, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=False)
+        assert len(imgs_off) == 1 and imgs_off[0].endswith("img_root1.jpg")
+        assert len(vids_off) == 2
+        assert vids_off[0].endswith("v_root1.mp4") and vids_off[1].endswith("v_root2.mp4")
+
+        # 7b) Option activée : les 2 vidéos racine en priorité + 3 vidéos des sous-dossiers = quota de 5 atteint
+        #     Les images restent strictement limitées à la racine (1 seule image) !
+        imgs_on, vids_on, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
+        assert len(imgs_on) == 1 and imgs_on[0].endswith("img_root1.jpg"), (
+            "Les images des sous-dossiers ne doivent JAMAIS être ajoutées aux liens !"
+        )
+        assert len(vids_on) == 5, f"Attendu 5 vidéos, obtenu {len(vids_on)}"
+        assert vids_on[0].endswith("v_root1.mp4")
+        assert vids_on[1].endswith("v_root2.mp4")
+        assert vids_on[2].endswith("SousDossier_A/v_sub1.mp4")
+        assert vids_on[3].endswith("SousDossier_A/v_sub2.mp4")
+        assert vids_on[4].endswith("SousDossier_B/v_sub3.mp4")
+
+        # 7c) Si le dossier principal a déjà >= 5 vidéos, aucune vidéo de sous-dossier ne doit être ajoutée
+        (vid_test_dir / "v_root3.mp4").write_bytes(b"v_r3")
+        (vid_test_dir / "v_root4.mp4").write_bytes(b"v_r4")
+        (vid_test_dir / "v_root5.mp4").write_bytes(b"v_r5")
+        (vid_test_dir / "v_root6.mp4").write_bytes(b"v_r6")
+        _, vids_full_root, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
+        assert len(vids_full_root) == 5
+        assert all("SousDossier" not in u for u in vids_full_root), (
+            "Si le quota de 5 vidéos est atteint à la racine, aucun lien de sous-dossier ne doit être pris !"
+        )
+
+        # 7d) Si le dossier principal n'a 0 vidéo mais des vidéos dans les sous-dossiers
+        vid_only_sub_dir = parent / "Dossier_Videos_SousDossiers_Seuls"
+        (vid_only_sub_dir / "Clips").mkdir(parents=True)
+        (vid_only_sub_dir / "Clips" / "clip1.mp4").write_bytes(b"c1")
+        (vid_only_sub_dir / "Clips" / "clip2.mov").write_bytes(b"c2")
+        _, vids_sub_only, _, _, _ = uploader_vid.upload_folder(vid_only_sub_dir, include_subfolder_videos=True)
+        assert len(vids_sub_only) == 2
+        assert vids_sub_only[0].endswith("Clips/clip1.mp4") and vids_sub_only[1].endswith("Clips/clip2.mov")
+        print("   -> OK : Complément des 5 liens vidéos depuis les sous-dossiers validé à 100% (uniquement pour les vidéos) !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

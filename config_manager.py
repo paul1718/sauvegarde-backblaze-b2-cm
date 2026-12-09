@@ -64,7 +64,7 @@ def safe_read_json(path: Path) -> Optional[Dict[str, Any]]:
 
 
 class ConfigManager:
-    """Gère la persistance atomique des identifiants B2, du fichier Excel unique, de l'image standard TAV et de l'état de reprise."""
+    """Gère la persistance atomique des identifiants B2, du fichier Excel unique, des options de sauvegarde et de l'état de reprise."""
 
     DEFAULT_CONFIG: Dict[str, Any] = {
         "b2_key_id": "",
@@ -72,8 +72,7 @@ class ConfigManager:
         "bucket_name": "",
         "parent_dir": "",
         "source_excel": "",
-        "tav_standard_image_path": "",
-        "tav_standard_image_url": "",
+        "include_subfolder_videos": True,
         "auto_resume_after_power_loss": True,
     }
 

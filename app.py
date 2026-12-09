@@ -39,7 +39,6 @@ from b2_uploader import (
     UploadCancelledError,
     format_size,
     resolve_matching_folder,
-    is_tav_folder,
 )
 from auto_updater import AutoUpdater
 
@@ -519,7 +518,7 @@ class BackblazeUploaderApp(ctk.CTk):
         )
         self.test_conn_btn.grid(row=3, column=2, padx=(0, 16), pady=(5, 14), sticky="e")
 
-        # --- CARTE B : Sélection du Répertoire Parent, Fichier Excel Unique & Image Standard TAV ---
+        # --- CARTE B : Sélection du Répertoire Parent, Fichier Excel Unique & Options ---
         self.card_files = ctk.CTkFrame(
             self.forms_row,
             fg_color=COLOR_BACKGROUND,
@@ -532,7 +531,7 @@ class BackblazeUploaderApp(ctk.CTk):
 
         ctk.CTkLabel(
             self.card_files,
-            text="📂  Répertoire Parent, Fichier Excel & Image Standard TAV",
+            text="📂  Répertoire Parent, Fichier Excel & Options",
             font=ctk.CTkFont(family=FONT_FAMILY, size=15, weight="bold"),
             text_color=COLOR_NAVY,
         ).grid(row=0, column=0, columnspan=4, padx=16, pady=(12, 8), sticky="w")
@@ -622,39 +621,26 @@ class BackblazeUploaderApp(ctk.CTk):
         )
         self.browse_source_btn.grid(row=2, column=3, padx=(0, 16), pady=5, sticky="e")
 
-        # Image Standard TAV (fournie une fois pour toutes pour les dossiers vides commençant par TAV)
+        # Option Vidéos sous-dossiers (uniquement pour les vidéos si le quota de 5 n'est pas atteint à la racine)
         ctk.CTkLabel(
             self.card_files,
-            text="Image Standard TAV",
+            text="Vidéos (sous-dossiers)",
             font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             text_color=COLOR_NAVY,
         ).grid(row=3, column=0, padx=(16, 8), pady=(5, 14), sticky="w")
-        self.tav_image_var = ctk.StringVar()
-        self.tav_image_entry = ctk.CTkEntry(
+        self.include_subfolder_videos_var = ctk.BooleanVar(value=True)
+        self.include_subfolder_videos_chk = ctk.CTkCheckBox(
             self.card_files,
-            textvariable=self.tav_image_var,
-            placeholder_text="Image standard (fournie 1 fois pour toutes) pour les dossiers TAV vides...",
-            fg_color=COLOR_SURFACE,
-            border_color=COLOR_INPUT_BORDER,
+            text="Compléter la liste des 5 liens vidéos avec les sous-dossiers si le quota n'est pas atteint",
+            variable=self.include_subfolder_videos_var,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
             text_color=COLOR_NAVY,
-            height=32,
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            border_color=COLOR_INPUT_BORDER,
+            command=self._save_current_config,
         )
-        self.tav_image_entry.grid(row=3, column=1, columnspan=2, padx=(0, 6), pady=(5, 14), sticky="ew")
-        self.browse_tav_btn = ctk.CTkButton(
-            self.card_files,
-            text="Choisir image...",
-            width=100,
-            height=32,
-            corner_radius=8,
-            fg_color=COLOR_BACKGROUND,
-            border_width=1,
-            border_color=COLOR_PRIMARY,
-            text_color=COLOR_PRIMARY,
-            hover_color=COLOR_SURFACE,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
-            command=self._browse_tav_standard_image,
-        )
-        self.browse_tav_btn.grid(row=3, column=3, padx=(0, 16), pady=(5, 14), sticky="e")
+        self.include_subfolder_videos_chk.grid(row=3, column=1, columnspan=3, padx=(0, 16), pady=(5, 14), sticky="w")
 
         # 3. Carte de Contrôle, Barre de Progression & Actions
         self.card_control = ctk.CTkFrame(
@@ -854,7 +840,6 @@ class BackblazeUploaderApp(ctk.CTk):
             self.bucket_var,
             self.parent_dir_var,
             self.source_excel_var,
-            self.tav_image_var,
         ):
             var.trace_add("write", lambda *_: self._save_current_config())
 
@@ -979,12 +964,9 @@ class BackblazeUploaderApp(ctk.CTk):
         self.parent_dir_var.set(self.saved_config.get("parent_dir", ""))
         self.source_excel_var.set(self.saved_config.get("source_excel", ""))
 
-        tav_img = self.saved_config.get("tav_standard_image_path", "")
-        if not tav_img:
-            default_tav = find_asset_path("image_standard_tav.png")
-            if default_tav:
-                tav_img = str(default_tav)
-        self.tav_image_var.set(tav_img)
+        self.include_subfolder_videos_var.set(
+            bool(self.saved_config.get("include_subfolder_videos", True))
+        )
 
         self._append_log(
             f"Application v{self.current_version} prête. Les liens Images et Vidéos seront inscrits et mis à jour directement dans le fichier Excel initial.",
@@ -998,7 +980,7 @@ class BackblazeUploaderApp(ctk.CTk):
             "bucket_name": self.bucket_var.get().strip(),
             "parent_dir": self.parent_dir_var.get().strip(),
             "source_excel": self.source_excel_var.get().strip(),
-            "tav_standard_image_path": self.tav_image_var.get().strip(),
+            "include_subfolder_videos": bool(self.include_subfolder_videos_var.get()),
             "auto_resume_after_power_loss": True,
         }
         self.config_manager.save(data)
@@ -1084,7 +1066,7 @@ class BackblazeUploaderApp(ctk.CTk):
         self.destroy()
 
     # =========================================================================
-    # Sélecteurs de fichiers / répertoires / image standard TAV
+    # Sélecteurs de fichiers / répertoires
     # =========================================================================
     def _browse_parent_dir(self) -> None:
         initial = self.parent_dir_var.get().strip()
@@ -1107,23 +1089,6 @@ class BackblazeUploaderApp(ctk.CTk):
         )
         if chosen:
             self.source_excel_var.set(os.path.normpath(chosen))
-
-    def _browse_tav_standard_image(self) -> None:
-        initial_file = self.tav_image_var.get().strip()
-        initial_dir = str(Path(initial_file).parent) if initial_file and os.path.exists(initial_file) else str(get_app_dir())
-        chosen = filedialog.askopenfilename(
-            title="Sélectionner l'Image Standard pour les dossiers TAV vides (fournie une fois pour toutes)",
-            initialdir=initial_dir,
-            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.gif")],
-        )
-        if chosen:
-            norm_chosen = os.path.normpath(chosen)
-            self.tav_image_var.set(norm_chosen)
-            cfg = self.config_manager.load()
-            cfg["tav_standard_image_path"] = norm_chosen
-            cfg["tav_standard_image_url"] = ""
-            self.config_manager.save(cfg)
-            self._append_log(f"Image standard TAV enregistrée une fois pour toutes : {norm_chosen}", "SUCCESS")
 
     def _generate_template_excel(self) -> None:
         parent_dir = self.parent_dir_var.get().strip()
@@ -1229,7 +1194,7 @@ class BackblazeUploaderApp(ctk.CTk):
         bucket_name = self.bucket_var.get().strip()
         parent_dir = self.parent_dir_var.get().strip()
         source_excel = self.source_excel_var.get().strip()
-        tav_std_img = self.tav_image_var.get().strip()
+        include_subfolder_videos = bool(self.include_subfolder_videos_var.get())
 
         if not key_id or not app_key or not bucket_name:
             messagebox.showwarning(
@@ -1275,7 +1240,7 @@ class BackblazeUploaderApp(ctk.CTk):
                 bucket_name,
                 parent_dir,
                 source_excel,
-                tav_std_img,
+                include_subfolder_videos,
                 is_power_loss_resume,
             ),
             daemon=True,
@@ -1327,14 +1292,14 @@ class BackblazeUploaderApp(ctk.CTk):
             self.test_conn_btn.configure(state="normal")
             self.browse_parent_btn.configure(state="normal")
             self.browse_source_btn.configure(state="normal")
-            self.browse_tav_btn.configure(state="normal")
+            self.include_subfolder_videos_chk.configure(state="normal")
             self.gen_source_btn.configure(state="normal")
         else:
             self.start_btn.configure(state="disabled")
             self.test_conn_btn.configure(state="disabled")
             self.browse_parent_btn.configure(state="disabled")
             self.browse_source_btn.configure(state="disabled")
-            self.browse_tav_btn.configure(state="disabled")
+            self.include_subfolder_videos_chk.configure(state="disabled")
             self.gen_source_btn.configure(state="disabled")
             self.stop_btn.configure(state="normal")
             if paused:
@@ -1354,7 +1319,7 @@ class BackblazeUploaderApp(ctk.CTk):
         bucket_name: str,
         parent_dir: str,
         source_excel: str,
-        tav_std_img: str,
+        include_subfolder_videos: bool = False,
         is_power_loss_resume: bool = False,
     ) -> None:
         try:
@@ -1362,6 +1327,10 @@ class BackblazeUploaderApp(ctk.CTk):
             self._queue_log("DÉMARRAGE DE LA SAUVEGARDE & MISE À JOUR DU FICHIER EXCEL", "INFO")
             self._queue_log(f"Répertoire Parent : {parent_dir}", "INFO")
             self._queue_log(f"Fichier Excel     : {source_excel}", "INFO")
+            self._queue_log(
+                f"Vidéos sous-dossiers : {'Activé (complément jusqu\'à 5 vidéos)' if include_subfolder_videos else 'Désactivé (dossier principal uniquement)'}",
+                "INFO",
+            )
 
             # Si on redémarre automatiquement après une coupure de courant et que le disque externe / dossier
             # met quelques secondes à se monter sous Windows, on attend qu'il soit prêt :
@@ -1469,8 +1438,6 @@ class BackblazeUploaderApp(ctk.CTk):
             uploader.connect()
             self._queue_log(f"Connecté avec succès au bucket Backblaze B2 '{bucket_name}'.", "SUCCESS")
 
-            cached_tav_url: str = self.config_manager.load().get("tav_standard_image_url", "").strip()
-
             folders_done_count = 0
             files_done_count = 0
             bytes_done_count = 0
@@ -1529,53 +1496,22 @@ class BackblazeUploaderApp(ctk.CTk):
                 # CAS 1 : LE DOSSIER À SAUVEGARDER EST VIDE (0 fichier éligible)
                 # =============================================================
                 if files_count == 0:
-                    if is_tav_folder(excel_dossier_name, folder_path):
-                        # Dossier vide commençant par "TAV" :
-                        # -> Ne pas téléverser le dossier sur B2
-                        # -> Mettre le lien unique de l'image standard dans Image_1 (et vider Image_2..10, Video_1..5)
-                        # -> Écrire "Dossier vide" colorié en rouge
-                        if not cached_tav_url:
-                            img_src = tav_std_img
-                            if not img_src:
-                                default_asset = find_asset_path("image_standard_tav.png")
-                                if default_asset:
-                                    img_src = str(default_asset)
-                            cached_tav_url = uploader.ensure_tav_standard_image_url(img_src)
-                            cfg = self.config_manager.load()
-                            cfg["tav_standard_image_url"] = cached_tav_url
-                            self.config_manager.save(cfg)
-
-                        ExcelManager.update_row_links(
-                            excel_path=source_excel,
-                            row_index=row_index,
-                            dossier_name=excel_dossier_name,
-                            image_links=[cached_tav_url],
-                            video_links=[],
-                            status="Dossier vide",
-                        )
-                        self._queue_log(
-                            f"  🖼 Dossier '{excel_dossier_name}' vide (préfixe 'TAV') : "
-                            "lien de l'image standard inscrit et statut 'Dossier vide' colorié en rouge.",
-                            "WARN",
-                        )
-                    else:
-                        # Dossier vide ne commençant PAS par "TAV" :
-                        # -> Ne pas téléverser le dossier sur B2
-                        # -> Ne rien mettre dans les colonnes de liens (effacer d'éventuels anciens liens obsolètes)
-                        # -> Écrire "Dossier vide" colorié en rouge
-                        ExcelManager.update_row_links(
-                            excel_path=source_excel,
-                            row_index=row_index,
-                            dossier_name=excel_dossier_name,
-                            image_links=[],
-                            video_links=[],
-                            status="Dossier vide",
-                        )
-                        self._queue_log(
-                            f"  ⚪ Dossier '{excel_dossier_name}' vide (hors 'TAV') : "
-                            "aucun lien inscrit et statut 'Dossier vide' colorié en rouge.",
-                            "WARN",
-                        )
+                    # -> Ne pas téléverser le dossier sur B2
+                    # -> Ne rien mettre dans les colonnes de liens (effacer d'éventuels anciens liens obsolètes)
+                    # -> Écrire "Dossier vide" colorié en rouge
+                    ExcelManager.update_row_links(
+                        excel_path=source_excel,
+                        row_index=row_index,
+                        dossier_name=excel_dossier_name,
+                        image_links=[],
+                        video_links=[],
+                        status="Dossier vide",
+                    )
+                    self._queue_log(
+                        f"  ⚪ Dossier '{excel_dossier_name}' vide : "
+                        "aucun lien inscrit et statut 'Dossier vide' colorié en rouge.",
+                        "WARN",
+                    )
 
                     folders_done_count += 1
                     last_row_done = row_index
@@ -1656,6 +1592,7 @@ class BackblazeUploaderApp(ctk.CTk):
                     local_journal_files=local_journal_files,
                     on_file_uploaded=_on_file_done,
                     on_root_links_updated=_on_root_links_updated,
+                    include_subfolder_videos=include_subfolder_videos,
                 )
 
                 # Mise à jour finale des liens (ajout, modification ou suppression selon l'état actuel du dossier source)
@@ -1668,9 +1605,10 @@ class BackblazeUploaderApp(ctk.CTk):
                     video_links=root_videos,
                     status="Terminé",
                 )
+                vid_scope = "racine/sous-dossiers" if include_subfolder_videos else "racine"
                 self._queue_log(
                     f"  📊 Fichier Excel mis à jour pour '{excel_dossier_name}' "
-                    f"({len(root_images)} image(s) racine, {len(root_videos)} vidéo(s) racine — état B2 : {sync_state}).",
+                    f"({len(root_images)} image(s) racine, {len(root_videos)} vidéo(s) {vid_scope} — état B2 : {sync_state}).",
                     "INFO",
                 )
 

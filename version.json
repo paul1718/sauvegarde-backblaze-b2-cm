@@ -1,7 +1,7 @@
 {
-    "version": "1.5.4",
-    "published_at": "2026-10-22",
-    "description": "Validation stricte des dossiers : priorité au nom exact complet, ou sinon au préfixe avec espace obligatoire ('nom' + ' ' + 'reste') pour éliminer définitivement les faux positifs (ex: TV42 vs TV420, TV155 vs TV1550).",
+    "version": "1.5.5",
+    "published_at": "2026-12-09",
+    "description": "Suppression de la fonction Image Standard TAV et ajout de l'option permettant d'inclure les vidéos des sous-dossiers dans les 5 liens vidéos si le quota n'est pas atteint dans le dossier principal.",
     "files": [
         "version.json",
         "app.py",

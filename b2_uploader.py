@@ -10,6 +10,12 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from b2sdk.v2 import InMemoryAccountInfo, B2Api
 from b2sdk.v2.exception import B2Error
 
+from image_optimizer import (
+    WEBP_VARIANTS,
+    make_webp_b2_key,
+    convert_image_to_webp_variants,
+)
+
 
 IMAGE_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 VIDEO_EXTENSIONS: Set[str] = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
@@ -127,10 +133,12 @@ class B2UploaderService:
         status_callback: Optional[Callable[[str], None]] = None,
         pause_event: Optional[threading.Event] = None,
         stop_event: Optional[threading.Event] = None,
+        webp_bucket_name: str = "",
     ) -> None:
         self.key_id = key_id.strip()
         self.app_key = app_key.strip()
         self.bucket_name = bucket_name.strip()
+        self.webp_bucket_name = webp_bucket_name.strip()
         self.log_callback = log_callback
         self.status_callback = status_callback
         self.pause_event = pause_event or threading.Event()
@@ -141,6 +149,7 @@ class B2UploaderService:
         self.info = InMemoryAccountInfo()
         self.b2_api = B2Api(self.info)
         self.bucket = None
+        self.webp_bucket = None
 
     def _log(self, message: str, level: str = "INFO") -> None:
         if self.log_callback:
@@ -205,6 +214,10 @@ class B2UploaderService:
                 self.b2_api = B2Api(self.info)
                 self.b2_api.authorize_account("production", self.key_id, self.app_key)
                 self.bucket = self.b2_api.get_bucket_by_name(self.bucket_name)
+                if self.webp_bucket_name:
+                    self.webp_bucket = self.b2_api.get_bucket_by_name(self.webp_bucket_name)
+                else:
+                    self.webp_bucket = None
                 return
             except UploadCancelledError:
                 raise
@@ -263,17 +276,22 @@ class B2UploaderService:
 
         return eligible_files
 
-    def _fetch_existing_b2_files_detailed(self, folder_name: str) -> Dict[str, Dict[str, Any]]:
+    def _fetch_existing_b2_files_detailed(
+        self,
+        folder_name: str,
+        target_bucket: Optional[Any] = None,
+    ) -> Dict[str, Dict[str, Any]]:
         """
         Récupère la liste détaillée des fichiers déjà présents sur B2 dans `folder_name/` :
         { b2_key: {"size": int, "file_id": str} }
         """
         existing: Dict[str, Dict[str, Any]] = {}
-        if not self.bucket:
+        bucket = target_bucket if target_bucket is not None else self.bucket
+        if not bucket:
             return existing
         try:
             prefix = f"{folder_name}/"
-            for file_version, _ in self.bucket.ls(folder_to_list=prefix, recursive=True):
+            for file_version, _ in bucket.ls(folder_to_list=prefix, recursive=True):
                 existing[file_version.file_name] = {
                     "size": int(file_version.size),
                     "file_id": str(file_version.id_),
@@ -281,6 +299,79 @@ class B2UploaderService:
         except Exception:
             pass
         return existing
+
+    def _upload_bytes_resilient(
+        self,
+        data: bytes,
+        b2_key: str,
+        content_type: str = "image/webp",
+        display_name: str = "",
+        max_consecutive_server_errors: int = 12,
+    ) -> str:
+        """
+        Téléverse un buffer binaire (ex: variante WebP en mémoire) sur le deuxième bucket B2
+        avec résilience complète aux coupures Internet.
+        """
+        self._check_pause_and_stop()
+        label = display_name or b2_key
+        consecutive_errors = 0
+        last_err: Optional[Exception] = None
+
+        while consecutive_errors < max_consecutive_server_errors:
+            self._check_pause_and_stop()
+            if self._wait_for_internet_if_down(label):
+                try:
+                    self.connect(max_auth_retries=5)
+                except UploadCancelledError:
+                    raise
+                except Exception:
+                    pass
+
+            try:
+                if self.webp_bucket is None:
+                    self.connect(max_auth_retries=5)
+
+                self.webp_bucket.upload_bytes(
+                    data_bytes=data,
+                    file_name=b2_key,
+                    content_type=content_type,
+                )
+                raw_url = self.webp_bucket.get_download_url(b2_key)
+                return normalize_b2_url(raw_url)
+
+            except UploadCancelledError:
+                raise
+            except (B2Error, OSError, Exception) as e:
+                last_err = e
+                if not is_internet_connected():
+                    self._wait_for_internet_if_down(label)
+                    try:
+                        self.connect(max_auth_retries=5)
+                    except UploadCancelledError:
+                        raise
+                    except Exception:
+                        pass
+                    continue
+
+                consecutive_errors += 1
+                wait_sec = min(3 * (2 ** min(consecutive_errors - 1, 4)), 45)
+                self._log(
+                    f"Micro-coupure ou erreur temporaire sur '{label}' "
+                    f"(essai {consecutive_errors}/{max_consecutive_server_errors}) : {e}. "
+                    f"Nouvelle tentative dans {wait_sec}s...",
+                    "WARN",
+                )
+                self._sleep_interruptible(wait_sec)
+                try:
+                    self.connect(max_auth_retries=3)
+                except UploadCancelledError:
+                    raise
+                except Exception:
+                    pass
+
+        raise RuntimeError(
+            f"Échec du téléversement WebP de '{label}' après {max_consecutive_server_errors} essais : {last_err}"
+        )
 
     def _upload_single_file_resilient(
         self,
@@ -384,6 +475,11 @@ class B2UploaderService:
 
         eligible_files = self.scan_folder_files(folder_path)
         existing_b2 = self._fetch_existing_b2_files_detailed(folder_path.name)
+        existing_webp_b2 = (
+            self._fetch_existing_b2_files_detailed(folder_path.name, target_bucket=self.webp_bucket)
+            if self.webp_bucket is not None
+            else {}
+        )
         journal_map = local_journal_files if isinstance(local_journal_files, dict) else {}
 
         was_already_on_b2 = len(existing_b2) > 0
@@ -401,7 +497,23 @@ class B2UploaderService:
             if k not in local_keys_sizes
         ]
 
-        is_identical_to_saved = was_already_on_b2 and len(changed_or_new_keys) == 0 and len(obsolete_b2_keys) == 0
+        # Détection des différences sur le deuxième bucket WebP (si activé)
+        expected_webp_keys: Set[str] = set()
+        if self.webp_bucket is not None:
+            for local_path, b2_key, _ in eligible_files:
+                if local_path.suffix.lower() in IMAGE_EXTENSIONS:
+                    for profile in WEBP_VARIANTS:
+                        expected_webp_keys.add(make_webp_b2_key(b2_key, profile["suffix"]))
+
+        missing_webp_keys = [k for k in expected_webp_keys if k not in existing_webp_b2]
+        obsolete_webp_keys = [k for k in existing_webp_b2.keys() if k not in expected_webp_keys]
+
+        is_primary_identical = was_already_on_b2 and len(changed_or_new_keys) == 0 and len(obsolete_b2_keys) == 0
+        is_webp_identical = (
+            self.webp_bucket is None
+            or (len(missing_webp_keys) == 0 and len(obsolete_webp_keys) == 0)
+        )
+        is_identical_to_saved = is_primary_identical and is_webp_identical
 
         if is_identical_to_saved:
             self._log(
@@ -410,14 +522,22 @@ class B2UploaderService:
             )
             sync_state = "identical"
         elif was_already_on_b2:
-            self._log(
-                f"  🔄 Dossier '{folder_path.name}' modifié depuis la dernière sauvegarde "
-                f"({len(changed_or_new_keys)} fichier(s) à ajouter/mettre à jour, {len(obsolete_b2_keys)} fichier(s) obsolète(s)) : "
-                "mise à jour du dossier sur B2...",
-                "INFO",
-            )
+            if is_primary_identical and not is_webp_identical:
+                self._log(
+                    f"  🔄 Dossier '{folder_path.name}' déjà à jour sur '{self.bucket_name}' — "
+                    f"synchronisation WebP vers '{self.webp_bucket_name}' "
+                    f"({len(missing_webp_keys)} variante(s) à créer, {len(obsolete_webp_keys)} obsolète(s))...",
+                    "INFO",
+                )
+            else:
+                self._log(
+                    f"  🔄 Dossier '{folder_path.name}' modifié depuis la dernière sauvegarde "
+                    f"({len(changed_or_new_keys)} fichier(s) à ajouter/mettre à jour, {len(obsolete_b2_keys)} fichier(s) obsolète(s)) : "
+                    "mise à jour du dossier sur B2...",
+                    "INFO",
+                )
             sync_state = "updated"
-            # Suppression des fichiers obsolètes sur B2 pour que le dossier sauvegardé reflète exactement la source
+            # Suppression des fichiers obsolètes sur le bucket principal B2
             for obs_key in obsolete_b2_keys:
                 self._check_pause_and_stop()
                 try:
@@ -428,6 +548,20 @@ class B2UploaderService:
                     pass
         else:
             sync_state = "created"
+
+        # Suppression des variantes WebP obsolètes sur le deuxième bucket (images supprimées de la source)
+        if self.webp_bucket is not None and obsolete_webp_keys:
+            for obs_webp_key in obsolete_webp_keys:
+                self._check_pause_and_stop()
+                try:
+                    file_id = existing_webp_b2[obs_webp_key]["file_id"]
+                    self.webp_bucket.delete_file_version(file_id, obs_webp_key)
+                    self._log(
+                        f"  🗑 Variante WebP obsolète supprimée de '{self.webp_bucket_name}' : {obs_webp_key}",
+                        "INFO",
+                    )
+                except Exception:
+                    pass
 
         root_image_links: List[str] = []
         root_video_links: List[str] = []
@@ -449,15 +583,57 @@ class B2UploaderService:
 
             if not is_identical_to_saved:
                 if already_present:
-                    self._log(
-                        f"  ✓ [{idx}/{total_files}] Déjà à jour sur B2 : {b2_key} ({format_size(file_size)})",
-                        "INFO",
-                    )
+                    if not is_primary_identical:
+                        self._log(
+                            f"  ✓ [{idx}/{total_files}] Déjà à jour sur B2 : {b2_key} ({format_size(file_size)})",
+                            "INFO",
+                        )
                 else:
                     self._log(
                         f"  ↑ [{idx}/{total_files}] Téléversé / Mis à jour : {b2_key} ({format_size(file_size)})",
                         "SUCCESS",
                     )
+
+            # Génération et envoi des 3 variantes WebP (400px, 800px, 1600px) dans le deuxième bucket
+            if self.webp_bucket is not None and ext in IMAGE_EXTENSIONS:
+                if not already_present:
+                    needed_suffixes = {p["suffix"] for p in WEBP_VARIANTS}
+                else:
+                    needed_suffixes = {
+                        p["suffix"]
+                        for p in WEBP_VARIANTS
+                        if make_webp_b2_key(b2_key, p["suffix"]) not in existing_webp_b2
+                    }
+
+                if needed_suffixes:
+                    try:
+                        variants = convert_image_to_webp_variants(local_path, only_suffixes=needed_suffixes)
+                        summary_parts: List[str] = []
+                        for var in variants:
+                            self._check_pause_and_stop()
+                            webp_key = make_webp_b2_key(b2_key, var["suffix"])
+                            self._upload_bytes_resilient(
+                                data=var["data"],
+                                b2_key=webp_key,
+                                content_type="image/webp",
+                                display_name=f"{local_path.name} ({var['label']} {var['max_dim']}px)",
+                            )
+                            summary_parts.append(
+                                f"{var['max_dim']}px ({format_size(len(var['data']))})"
+                            )
+                        if summary_parts:
+                            self._log(
+                                f"    ↳ WebP [{self.webp_bucket_name}] : {local_path.name} → "
+                                + ", ".join(summary_parts),
+                                "SUCCESS",
+                            )
+                    except UploadCancelledError:
+                        raise
+                    except Exception as e:
+                        self._log(
+                            f"    ⚠ Conversion/envoi WebP impossible pour '{local_path.name}' : {e}",
+                            "WARN",
+                        )
 
             root_updated = False
             if is_root:

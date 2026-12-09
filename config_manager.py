@@ -70,6 +70,7 @@ class ConfigManager:
         "b2_key_id": "",
         "b2_app_key": "",
         "bucket_name": "",
+        "webp_bucket_name": "camerounmaison-images",
         "parent_dir": "",
         "source_excel": "",
         "include_subfolder_videos": True,

@@ -486,21 +486,21 @@ class BackblazeUploaderApp(ctk.CTk):
 
         ctk.CTkLabel(
             self.card_b2,
-            text="Bucket Name",
+            text="Bucket Principal",
             font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             text_color=COLOR_NAVY,
-        ).grid(row=3, column=0, padx=(16, 8), pady=(5, 14), sticky="w")
+        ).grid(row=3, column=0, padx=(16, 8), pady=5, sticky="w")
         self.bucket_var = ctk.StringVar()
         self.bucket_entry = ctk.CTkEntry(
             self.card_b2,
             textvariable=self.bucket_var,
-            placeholder_text="Nom du Bucket B2",
+            placeholder_text="Ex: Toutes-les-photos-CM",
             fg_color=COLOR_SURFACE,
             border_color=COLOR_INPUT_BORDER,
             text_color=COLOR_NAVY,
             height=32,
         )
-        self.bucket_entry.grid(row=3, column=1, padx=(0, 6), pady=(5, 14), sticky="ew")
+        self.bucket_entry.grid(row=3, column=1, padx=(0, 6), pady=5, sticky="ew")
 
         self.test_conn_btn = ctk.CTkButton(
             self.card_b2,
@@ -516,7 +516,25 @@ class BackblazeUploaderApp(ctk.CTk):
             font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
             command=self._test_b2_connection,
         )
-        self.test_conn_btn.grid(row=3, column=2, padx=(0, 16), pady=(5, 14), sticky="e")
+        self.test_conn_btn.grid(row=3, column=2, padx=(0, 16), pady=5, sticky="e")
+
+        ctk.CTkLabel(
+            self.card_b2,
+            text="Bucket WebP (2e)",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+            text_color=COLOR_NAVY,
+        ).grid(row=4, column=0, padx=(16, 8), pady=(5, 14), sticky="w")
+        self.webp_bucket_var = ctk.StringVar()
+        self.webp_bucket_entry = ctk.CTkEntry(
+            self.card_b2,
+            textvariable=self.webp_bucket_var,
+            placeholder_text="Ex: camerounmaison-images (WebP 400 / 800 / 1600 px)",
+            fg_color=COLOR_SURFACE,
+            border_color=COLOR_INPUT_BORDER,
+            text_color=COLOR_NAVY,
+            height=32,
+        )
+        self.webp_bucket_entry.grid(row=4, column=1, columnspan=2, padx=(0, 16), pady=(5, 14), sticky="ew")
 
         # --- CARTE B : Sélection du Répertoire Parent, Fichier Excel Unique & Options ---
         self.card_files = ctk.CTkFrame(
@@ -838,6 +856,7 @@ class BackblazeUploaderApp(ctk.CTk):
             self.key_id_var,
             self.app_key_var,
             self.bucket_var,
+            self.webp_bucket_var,
             self.parent_dir_var,
             self.source_excel_var,
         ):
@@ -961,6 +980,7 @@ class BackblazeUploaderApp(ctk.CTk):
         self.key_id_var.set(self.saved_config.get("b2_key_id", ""))
         self.app_key_var.set(self.saved_config.get("b2_app_key", ""))
         self.bucket_var.set(self.saved_config.get("bucket_name", ""))
+        self.webp_bucket_var.set(self.saved_config.get("webp_bucket_name", "camerounmaison-images"))
         self.parent_dir_var.set(self.saved_config.get("parent_dir", ""))
         self.source_excel_var.set(self.saved_config.get("source_excel", ""))
 
@@ -978,6 +998,7 @@ class BackblazeUploaderApp(ctk.CTk):
             "b2_key_id": self.key_id_var.get().strip(),
             "b2_app_key": self.app_key_var.get().strip(),
             "bucket_name": self.bucket_var.get().strip(),
+            "webp_bucket_name": self.webp_bucket_var.get().strip(),
             "parent_dir": self.parent_dir_var.get().strip(),
             "source_excel": self.source_excel_var.get().strip(),
             "include_subfolder_videos": bool(self.include_subfolder_videos_var.get()),
@@ -1148,27 +1169,29 @@ class BackblazeUploaderApp(ctk.CTk):
         key_id = self.key_id_var.get().strip()
         app_key = self.app_key_var.get().strip()
         bucket = self.bucket_var.get().strip()
+        webp_bucket = self.webp_bucket_var.get().strip()
 
         if not key_id or not app_key or not bucket:
             messagebox.showwarning(
                 "Paramètres manquants",
-                "Veuillez renseigner le 'B2 Key ID', la 'B2 Application Key' et le 'Bucket Name'.",
+                "Veuillez renseigner le 'B2 Key ID', la 'B2 Application Key' et le 'Bucket Principal'.",
             )
             return
 
         self._save_current_config()
         self.test_conn_btn.configure(state="disabled", text="Test...")
-        self._append_log(f"Vérification de la connexion au stockage cloud Backblaze B2 ('{bucket}')...", "INFO")
+        target_desc = f"'{bucket}' et '{webp_bucket}'" if webp_bucket else f"'{bucket}'"
+        self._append_log(f"Vérification de la connexion au stockage cloud Backblaze B2 ({target_desc})...", "INFO")
 
         def _worker() -> None:
             try:
-                service = B2UploaderService(key_id, app_key, bucket)
+                service = B2UploaderService(key_id, app_key, bucket, webp_bucket_name=webp_bucket)
                 service.connect(max_auth_retries=1)
                 self.ui_queue.put(
                     {
                         "type": "conn_test_result",
                         "success": True,
-                        "msg": f"Connexion au bucket '{bucket}' vérifiée avec succès.",
+                        "msg": f"Connexion vérifiée avec succès ({target_desc}).",
                     }
                 )
             except Exception as e:
@@ -1192,6 +1215,7 @@ class BackblazeUploaderApp(ctk.CTk):
         key_id = self.key_id_var.get().strip()
         app_key = self.app_key_var.get().strip()
         bucket_name = self.bucket_var.get().strip()
+        webp_bucket_name = self.webp_bucket_var.get().strip()
         parent_dir = self.parent_dir_var.get().strip()
         source_excel = self.source_excel_var.get().strip()
         include_subfolder_videos = bool(self.include_subfolder_videos_var.get())
@@ -1238,6 +1262,7 @@ class BackblazeUploaderApp(ctk.CTk):
                 key_id,
                 app_key,
                 bucket_name,
+                webp_bucket_name,
                 parent_dir,
                 source_excel,
                 include_subfolder_videos,
@@ -1317,6 +1342,7 @@ class BackblazeUploaderApp(ctk.CTk):
         key_id: str,
         app_key: str,
         bucket_name: str,
+        webp_bucket_name: str,
         parent_dir: str,
         source_excel: str,
         include_subfolder_videos: bool = False,
@@ -1327,6 +1353,11 @@ class BackblazeUploaderApp(ctk.CTk):
             self._queue_log("DÉMARRAGE DE LA SAUVEGARDE & MISE À JOUR DU FICHIER EXCEL", "INFO")
             self._queue_log(f"Répertoire Parent : {parent_dir}", "INFO")
             self._queue_log(f"Fichier Excel     : {source_excel}", "INFO")
+            self._queue_log(f"Bucket Principal  : {bucket_name}", "INFO")
+            self._queue_log(
+                f"Bucket WebP (2e)  : {webp_bucket_name if webp_bucket_name else 'Désactivé'} (400px / 800px / 1600px)",
+                "INFO",
+            )
             self._queue_log(
                 f"Vidéos sous-dossiers : {'Activé (complément jusqu\'à 5 vidéos)' if include_subfolder_videos else 'Désactivé (dossier principal uniquement)'}",
                 "INFO",
@@ -1425,18 +1456,24 @@ class BackblazeUploaderApp(ctk.CTk):
             )
 
             # 2. Connexion à Backblaze B2
-            self._queue_status(f"Connexion au bucket Backblaze B2 '{bucket_name}'...")
+            conn_label = (
+                f"'{bucket_name}' et '{webp_bucket_name}'"
+                if webp_bucket_name
+                else f"'{bucket_name}'"
+            )
+            self._queue_status(f"Connexion à Backblaze B2 ({conn_label})...")
             uploader = B2UploaderService(
                 key_id=key_id,
                 app_key=app_key,
                 bucket_name=bucket_name,
+                webp_bucket_name=webp_bucket_name,
                 log_callback=self._queue_log,
                 status_callback=self._queue_status,
                 pause_event=self.pause_event,
                 stop_event=self.stop_event,
             )
             uploader.connect()
-            self._queue_log(f"Connecté avec succès au bucket Backblaze B2 '{bucket_name}'.", "SUCCESS")
+            self._queue_log(f"Connecté avec succès à Backblaze B2 ({conn_label}).", "SUCCESS")
 
             folders_done_count = 0
             files_done_count = 0
@@ -1859,7 +1896,7 @@ if __name__ == "__main__":
         _ext_app = get_app_dir() / "app.py"
         if _ext_app.exists():
             os.environ["_B2_EXTERNAL_LOADED"] = "1"
-            for _mod in ("b2_uploader", "excel_manager", "config_manager", "auto_updater"):
+            for _mod in ("b2_uploader", "image_optimizer", "excel_manager", "config_manager", "auto_updater"):
                 sys.modules.pop(_mod, None)
             import runpy
             runpy.run_path(str(_ext_app), run_name="__main__")

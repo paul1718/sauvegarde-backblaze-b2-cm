@@ -1,9 +1,12 @@
+import io
 import os
+import random
 import tempfile
 from pathlib import Path
 from typing import Dict, Any, List, Tuple
 import openpyxl
 import pandas as pd
+from PIL import Image, ImageDraw
 
 from config_manager import ConfigManager
 from excel_manager import ExcelManager, ALL_STANDARD_COLUMNS
@@ -11,6 +14,7 @@ from b2_uploader import (
     B2UploaderService,
     resolve_matching_folder,
 )
+from image_optimizer import convert_image_to_webp_variants, make_webp_b2_key
 from generate_icon import create_app_icon
 
 
@@ -22,8 +26,10 @@ class FakeB2FileVersion:
 
 
 class FakeB2Bucket:
-    def __init__(self) -> None:
+    def __init__(self, bucket_name: str = "mon-bucket") -> None:
+        self.bucket_name = bucket_name
         self.files: Dict[str, FakeB2FileVersion] = {}
+        self.payloads: Dict[str, bytes] = {}
         self.upload_calls: List[str] = []
         self.delete_calls: List[str] = []
 
@@ -35,18 +41,34 @@ class FakeB2Bucket:
         ]
 
     def upload_local_file(self, local_file: str, file_name: str) -> FakeB2FileVersion:
-        sz = Path(local_file).stat().st_size
+        raw = Path(local_file).read_bytes()
+        sz = len(raw)
         fv = FakeB2FileVersion(file_name, sz, f"id_{len(self.files) + 1}")
         self.files[file_name] = fv
+        self.payloads[file_name] = raw
+        self.upload_calls.append(file_name)
+        return fv
+
+    def upload_bytes(
+        self,
+        data_bytes: bytes,
+        file_name: str,
+        content_type: str = "b2/x-auto",
+    ) -> FakeB2FileVersion:
+        sz = len(data_bytes)
+        fv = FakeB2FileVersion(file_name, sz, f"id_{len(self.files) + 1}")
+        self.files[file_name] = fv
+        self.payloads[file_name] = data_bytes
         self.upload_calls.append(file_name)
         return fv
 
     def delete_file_version(self, file_id: str, file_name: str) -> None:
         self.files.pop(file_name, None)
+        self.payloads.pop(file_name, None)
         self.delete_calls.append(file_name)
 
     def get_download_url(self, file_name: str) -> str:
-        return f"https://f000.backblazeb2.com/file/mon-bucket/{file_name}"
+        return f"https://f000.backblazeb2.com/file/{self.bucket_name}/{file_name}"
 
 
 def run_tests() -> None:
@@ -363,6 +385,102 @@ def run_tests() -> None:
         assert len(vids_sub_only) == 2
         assert vids_sub_only[0].endswith("Clips/clip1.mp4") and vids_sub_only[1].endswith("Clips/clip2.mov")
         print("   -> OK : Complément des 5 liens vidéos depuis les sous-dossiers validé à 100% (uniquement pour les vidéos) !")
+
+        print("8. Test du 2e bucket WebP 'camerounmaison-images' (conversion en 3 tailles : 400px, 800px, 1600px + poids cibles)...")
+        webp_test_dir = parent / "TV_888 - Villa Bastos"
+        webp_sub = webp_test_dir / "Interieur"
+        webp_sub.mkdir(parents=True)
+
+        # Génère une photo réaliste haute résolution (2400x1600) avec détails/textures
+        def _make_sample_photo(target: Path, w: int = 2400, h: int = 1600) -> None:
+            rng = random.Random(42)
+            img = Image.new("RGB", (w, h), (180, 200, 220))
+            draw = ImageDraw.Draw(img)
+            for _ in range(450):
+                x0 = rng.randint(0, w - 40)
+                y0 = rng.randint(0, h - 40)
+                x1 = x0 + rng.randint(20, 260)
+                y1 = y0 + rng.randint(20, 260)
+                color = (rng.randint(20, 240), rng.randint(20, 240), rng.randint(20, 240))
+                draw.rectangle([x0, y0, min(x1, w), min(y1, h)], fill=color)
+            img.save(target, format="JPEG", quality=92)
+
+        photo_root = webp_test_dir / "facade.jpg"
+        photo_sub = webp_sub / "salon.png"
+        _make_sample_photo(photo_root, 2400, 1600)
+        _make_sample_photo(photo_sub, 1600, 2400)  # Portrait pour tester le côté le plus grand en hauteur
+        (webp_test_dir / "visite.mp4").write_bytes(b"fake_video_data")
+        (webp_test_dir / "notes.txt").write_bytes(b"fake_doc_data")
+
+        primary_bucket = FakeB2Bucket("Toutes-les-photos-CM")
+        webp_bucket = FakeB2Bucket("camerounmaison-images")
+
+        uploader_dual = B2UploaderService(
+            "k",
+            "a",
+            "Toutes-les-photos-CM",
+            webp_bucket_name="camerounmaison-images",
+        )
+        uploader_dual.bucket = primary_bucket
+        uploader_dual.webp_bucket = webp_bucket
+
+        imgs_dual, vids_dual, total_dual, _, state_dual = uploader_dual.upload_folder(webp_test_dir)
+        assert state_dual == "created"
+        assert len(imgs_dual) == 1
+        assert len(vids_dual) == 1
+        assert total_dual == 4
+
+        # Bucket 1 contient les 4 fichiers originaux
+        assert len(primary_bucket.files) == 4
+        # Bucket 2 ('camerounmaison-images') contient UNIQUEMENT les 2 images x 3 tailles WebP = 6 fichiers dans le même dossier !
+        assert len(webp_bucket.files) == 6, f"Attendu 6 fichiers WebP, obtenu {list(webp_bucket.files.keys())}"
+
+        expected_specs = [
+            ("TV_888 - Villa Bastos/facade_400.webp", 400, 20),
+            ("TV_888 - Villa Bastos/facade_800.webp", 800, 60),
+            ("TV_888 - Villa Bastos/facade_1600.webp", 1600, 180),
+            ("TV_888 - Villa Bastos/Interieur/salon_400.webp", 400, 20),
+            ("TV_888 - Villa Bastos/Interieur/salon_800.webp", 800, 60),
+            ("TV_888 - Villa Bastos/Interieur/salon_1600.webp", 1600, 180),
+        ]
+        for key, expected_longest, max_kb in expected_specs:
+            assert key in webp_bucket.files, f"Clé WebP manquante : {key}"
+            raw_webp = webp_bucket.payloads[key]
+            size_kb = len(raw_webp) / 1024.0
+            with Image.open(io.BytesIO(raw_webp)) as out_im:
+                assert out_im.format == "WEBP", f"Format attendu WEBP, obtenu {out_im.format}"
+                assert max(out_im.size) == expected_longest, (
+                    f"{key}: côté le plus grand attendu {expected_longest}px, obtenu {out_im.size}"
+                )
+            assert size_kb <= max_kb * 1.05, (
+                f"{key}: poids {size_kb:.1f} Ko dépasse la cible max ({max_kb} Ko)"
+            )
+
+        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets
+        primary_bucket.upload_calls.clear()
+        webp_bucket.upload_calls.clear()
+        _, _, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
+        assert state_again == "identical"
+        assert len(primary_bucket.upload_calls) == 0
+        assert len(webp_bucket.upload_calls) == 0
+
+        # Suppression de salon.png en local -> ses 3 variantes WebP doivent être supprimées du 2e bucket !
+        photo_sub.unlink()
+        _, _, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
+        assert state_del == "updated"
+        assert len(webp_bucket.files) == 3
+        assert all("salon_" not in k for k in webp_bucket.files.keys())
+
+        # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les WebP sans re-téléverser sur le 1er bucket
+        webp_bucket.files.clear()
+        webp_bucket.payloads.clear()
+        primary_bucket.upload_calls.clear()
+        webp_bucket.upload_calls.clear()
+        _, _, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
+        assert state_backfill == "updated"
+        assert len(primary_bucket.upload_calls) == 0, "Le 1er bucket ne doit pas re-téléverser les fichiers déjà présents !"
+        assert len(webp_bucket.upload_calls) == 3, "Les 3 variantes WebP manquantes doivent être créées sur le 2e bucket !"
+        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), poids cibles, sync différentielle et nettoyage validés à 100% !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

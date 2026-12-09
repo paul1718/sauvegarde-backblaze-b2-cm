@@ -1,11 +1,12 @@
 {
-    "version": "1.5.5",
+    "version": "1.6.0",
     "published_at": "2026-12-09",
-    "description": "Suppression de la fonction Image Standard TAV et ajout de l'option permettant d'inclure les vidéos des sous-dossiers dans les 5 liens vidéos si le quota n'est pas atteint dans le dossier principal.",
+    "description": "Ajout de la synchronisation automatique vers le deuxième bucket WebP (camerounmaison-images) avec conversion de chaque image en 3 tailles WebP optimisées : 400px (10-20 Ko), 800px (40-60 Ko) et 1600px (100-180 Ko).",
     "files": [
         "version.json",
         "app.py",
         "b2_uploader.py",
+        "image_optimizer.py",
         "excel_manager.py",
         "config_manager.py",
         "auto_updater.py",

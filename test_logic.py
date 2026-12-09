@@ -166,13 +166,13 @@ def run_tests() -> None:
         ws = wb.active
         col_map, _ = ExcelManager._ensure_columns(ws)
 
-        # Vérifier que la colonne 'camerounmaison-image' a bien été insérée JUSTE APRÈS 'Statut'
-        assert WEBP_COLUMN in col_map, "La colonne 'camerounmaison-image' doit exister !"
+        # Vérifier que la colonne 'camerounmaison-images' a bien été insérée JUSTE APRÈS 'Statut'
+        assert WEBP_COLUMN in col_map, "La colonne 'camerounmaison-images' doit exister !"
         assert col_map[WEBP_COLUMN] == col_map["Statut"] + 1, (
             f"La colonne '{WEBP_COLUMN}' doit être juste après 'Statut' "
             f"(Statut={col_map['Statut']}, {WEBP_COLUMN}={col_map[WEBP_COLUMN]})"
         )
-        assert ws.cell(row=1, column=col_map[WEBP_COLUMN]).value == "camerounmaison-image"
+        assert ws.cell(row=1, column=col_map[WEBP_COLUMN]).value == "camerounmaison-images"
 
         # 1) Vérifier que la ligne 2 (Dossier_Autre_Disque) et la colonne "Quartier" n'ont PAS été supprimées ni écrasées
         assert ws.cell(row=2, column=2).value == "Odza", "La colonne personnalisée Quartier doit être intacte !"
@@ -439,14 +439,14 @@ def run_tests() -> None:
         assert len(webps_dual) == 6
         assert total_dual == 4
 
-        # Vérification de l'écriture dans la colonne Excel 'camerounmaison-image' (juste après 'Statut')
-        excel_webp_path = parent / "test_camerounmaison_image.xlsx"
+        # Vérification de l'écriture dans la colonne Excel 'camerounmaison-images' (juste après 'Statut')
+        excel_webp_path = parent / "test_camerounmaison_images.xlsx"
         ExcelManager.create_source_from_directory(str(excel_webp_path), str(parent))
         wb_tpl = openpyxl.load_workbook(excel_webp_path)
         ws_tpl = wb_tpl.active
         assert ws_tpl.cell(row=1, column=1).value == "Dossier"
         assert ws_tpl.cell(row=1, column=2).value == "Statut"
-        assert ws_tpl.cell(row=1, column=3).value == "camerounmaison-image"
+        assert ws_tpl.cell(row=1, column=3).value == "camerounmaison-images"
         assert ws_tpl.cell(row=1, column=4).value == "Image_1"
         wb_tpl.close()
 
@@ -463,7 +463,7 @@ def run_tests() -> None:
         ws_check = wb_check.active
         col_map_check, _ = ExcelManager._ensure_columns(ws_check)
         target_r = ExcelManager._find_target_row(ws_check, col_map_check["Dossier"], 2, "TV_888 - Villa Bastos")
-        cell_webp_val = ws_check.cell(row=target_r, column=col_map_check["camerounmaison-image"]).value
+        cell_webp_val = ws_check.cell(row=target_r, column=col_map_check["camerounmaison-images"]).value
         wb_check.close()
         assert isinstance(cell_webp_val, str)
         parts_webp = cell_webp_val.split(",")
@@ -528,7 +528,7 @@ def run_tests() -> None:
         assert len(primary_bucket.upload_calls) == 0, "Le 1er bucket ne doit pas re-téléverser les fichiers déjà présents !"
         assert len(webp_bucket.upload_calls) == 3, "Les 3 variantes WebP manquantes doivent être créées sur le 2e bucket !"
         assert len(webps_backfill) == 3
-        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), colonne Excel 'camerounmaison-image' après 'Statut', poids cibles et sync différentielle validés à 100% !")
+        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), colonne Excel 'camerounmaison-images' après 'Statut', poids cibles et sync différentielle validés à 100% !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

@@ -1,7 +1,7 @@
 {
-    "version": "1.6.1",
+    "version": "1.6.2",
     "published_at": "2026-12-09",
-    "description": "Ajout de la colonne Excel 'camerounmaison-image' placée juste après 'Statut' regroupant tous les liens WebP (400px, 800px, 1600px) de chaque annonce dans une seule cellule séparés par une virgule.",
+    "description": "Renommage de la colonne Excel WebP en 'camerounmaison-images' (placée juste après 'Statut').",
     "files": [
         "version.json",
         "app.py",

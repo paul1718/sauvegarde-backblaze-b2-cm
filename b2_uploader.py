@@ -640,7 +640,7 @@ class B2UploaderService:
                             "WARN",
                         )
 
-                # Collecte ordonnée des 3 liens WebP (_400, _800, _1600) pour la colonne Excel 'camerounmaison-image'
+                # Collecte ordonnée des 3 liens WebP (_400, _800, _1600) pour la colonne Excel 'camerounmaison-images'
                 for profile in WEBP_VARIANTS:
                     suffix = profile["suffix"]
                     webp_key = make_webp_b2_key(b2_key, suffix)

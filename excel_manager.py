@@ -11,7 +11,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 
-WEBP_COLUMN: str = "camerounmaison-image"
+WEBP_COLUMN: str = "camerounmaison-images"
 
 MEDIA_COLUMNS: List[str] = (
     [f"Image_{i}" for i in range(1, 11)]
@@ -220,13 +220,14 @@ class ExcelManager:
     @classmethod
     def _ensure_columns(cls, ws: openpyxl.worksheet.worksheet.Worksheet) -> Tuple[Dict[str, int], bool]:
         """
-        Repère les colonnes existantes ('Dossier', 'Statut', 'camerounmaison-image',
+        Repère les colonnes existantes ('Dossier', 'Statut', 'camerounmaison-images',
         'Image_1'..'Image_10', 'Video_1'..'Video_5') sans jamais supprimer ni écraser
         les autres colonnes du fichier Excel.
-        Crée celles qui manquent, en plaçant toujours 'camerounmaison-image' juste après 'Statut'.
+        Crée celles qui manquent, en plaçant toujours 'camerounmaison-images' juste après 'Statut'.
         """
         col_map: Dict[str, int] = {}
         max_col = max(ws.max_column or 1, 1)
+        modified = False
 
         for col_idx in range(1, max_col + 1):
             raw_val = ws.cell(row=1, column=col_idx).value
@@ -237,8 +238,11 @@ class ExcelManager:
                 col_map["Dossier"] = col_idx
             elif norm in ("statut", "status", "état", "etat") and "Statut" not in col_map:
                 col_map["Statut"] = col_idx
-            elif norm == WEBP_COLUMN.lower() and WEBP_COLUMN not in col_map:
+            elif norm in (WEBP_COLUMN.lower(), "camerounmaison-image") and WEBP_COLUMN not in col_map:
                 col_map[WEBP_COLUMN] = col_idx
+                if str(raw_val).strip() != WEBP_COLUMN:
+                    ws.cell(row=1, column=col_idx, value=WEBP_COLUMN)
+                    modified = True
             else:
                 for media_col in MEDIA_COLUMNS:
                     if norm == media_col.lower() and media_col not in col_map:
@@ -254,7 +258,6 @@ class ExcelManager:
             if ws.cell(row=1, column=col_idx).value is not None:
                 last_used_col = col_idx
 
-        modified = False
         header_fill = PatternFill(start_color="102A5E", end_color="102A5E", fill_type="solid")
         header_font = Font(color="FFFFFF", bold=True, size=11)
 
@@ -269,7 +272,7 @@ class ExcelManager:
             ws.column_dimensions[get_column_letter(last_used_col)].width = 20
             modified = True
 
-        # 2. S'assurer que 'camerounmaison-image' est placé juste après 'Statut'
+        # 2. S'assurer que 'camerounmaison-images' est placé juste après 'Statut'
         if WEBP_COLUMN not in col_map:
             insert_at = col_map["Statut"] + 1
             if insert_at <= last_used_col:

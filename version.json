@@ -1,7 +1,7 @@
 {
-    "version": "1.6.3",
+    "version": "1.6.4",
     "published_at": "2026-12-09",
-    "description": "Correction du démarrage de l'exécutable (.exe) : rétrocompatibilité d'import au lancement des anciens exécutables + recompilation complète.",
+    "description": "Conversion WebP (400px / 800px / 1600px) et colonne Excel 'camerounmaison-images' limitées aux 10 premières images du dossier photos d'origine.",
     "files": [
         "version.json",
         "app.py",

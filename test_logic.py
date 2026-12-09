@@ -394,14 +394,14 @@ def run_tests() -> None:
         assert vids_sub_only[0].endswith("Clips/clip1.mp4") and vids_sub_only[1].endswith("Clips/clip2.mov")
         print("   -> OK : Complément des 5 liens vidéos depuis les sous-dossiers validé à 100% (uniquement pour les vidéos) !")
 
-        print("8. Test du 2e bucket WebP 'camerounmaison-images' (conversion en 3 tailles : 400px, 800px, 1600px + poids cibles)...")
+        print("8. Test du 2e bucket WebP 'camerounmaison-images' (uniquement les 10 premières images racine en 3 tailles : 400px, 800px, 1600px)...")
         webp_test_dir = parent / "TV_888 - Villa Bastos"
         webp_sub = webp_test_dir / "Interieur"
         webp_sub.mkdir(parents=True)
 
-        # Génère une photo réaliste haute résolution (2400x1600) avec détails/textures
-        def _make_sample_photo(target: Path, w: int = 2400, h: int = 1600) -> None:
-            rng = random.Random(42)
+        # Génère une photo réaliste haute résolution avec détails/textures
+        def _make_sample_photo(target: Path, w: int = 2400, h: int = 1600, seed: int = 42) -> None:
+            rng = random.Random(seed)
             img = Image.new("RGB", (w, h), (180, 200, 220))
             draw = ImageDraw.Draw(img)
             for _ in range(450):
@@ -413,10 +413,14 @@ def run_tests() -> None:
                 draw.rectangle([x0, y0, min(x1, w), min(y1, h)], fill=color)
             img.save(target, format="JPEG", quality=92)
 
-        photo_root = webp_test_dir / "facade.jpg"
+        # 12 images à la racine (seules les 10 premières : photo_1 .. photo_10 doivent être converties en WebP)
+        for i in range(1, 13):
+            w_dim, h_dim = (1600, 2400) if i == 2 else (2400, 1600)
+            _make_sample_photo(webp_test_dir / f"photo_{i}.jpg", w_dim, h_dim, seed=40 + i)
+
+        # 1 image en sous-dossier (NE DOIT PAS être convertie en WebP ni mise dans la colonne camerounmaison-images)
         photo_sub = webp_sub / "salon.png"
-        _make_sample_photo(photo_root, 2400, 1600)
-        _make_sample_photo(photo_sub, 1600, 2400)  # Portrait pour tester le côté le plus grand en hauteur
+        _make_sample_photo(photo_sub, 1600, 2400, seed=99)
         (webp_test_dir / "visite.mp4").write_bytes(b"fake_video_data")
         (webp_test_dir / "notes.txt").write_bytes(b"fake_doc_data")
 
@@ -434,10 +438,10 @@ def run_tests() -> None:
 
         imgs_dual, vids_dual, webps_dual, total_dual, _, state_dual = uploader_dual.upload_folder(webp_test_dir)
         assert state_dual == "created"
-        assert len(imgs_dual) == 1
+        assert len(imgs_dual) == 10
         assert len(vids_dual) == 1
-        assert len(webps_dual) == 6
-        assert total_dual == 4
+        assert len(webps_dual) == 30, f"Attendu 30 liens WebP (10 photos x 3 tailles), obtenu {len(webps_dual)}"
+        assert total_dual == 15  # 12 photos racine + 1 photo sous-dossier + 1 vidéo + 1 doc
 
         # Vérification de l'écriture dans la colonne Excel 'camerounmaison-images' (juste après 'Statut')
         excel_webp_path = parent / "test_camerounmaison_images.xlsx"
@@ -467,26 +471,33 @@ def run_tests() -> None:
         wb_check.close()
         assert isinstance(cell_webp_val, str)
         parts_webp = cell_webp_val.split(",")
-        assert len(parts_webp) == 6, f"Attendu 6 URLs WebP séparées par virgule, obtenu {len(parts_webp)}"
-        assert parts_webp[0].endswith("facade_400.webp")
-        assert parts_webp[1].endswith("facade_800.webp")
-        assert parts_webp[2].endswith("facade_1600.webp")
-        assert parts_webp[3].endswith("salon_400.webp")
-        assert parts_webp[4].endswith("salon_800.webp")
-        assert parts_webp[5].endswith("salon_1600.webp")
+        assert len(parts_webp) == 30, f"Attendu 30 URLs WebP séparées par virgule, obtenu {len(parts_webp)}"
+        assert parts_webp[0].endswith("photo_1_400.webp")
+        assert parts_webp[1].endswith("photo_1_800.webp")
+        assert parts_webp[2].endswith("photo_1_1600.webp")
+        assert parts_webp[27].endswith("photo_10_400.webp")
+        assert parts_webp[28].endswith("photo_10_800.webp")
+        assert parts_webp[29].endswith("photo_10_1600.webp")
+        assert all("photo_11" not in u and "photo_12" not in u and "salon" not in u for u in parts_webp), (
+            "Seules les 10 premières photos racine doivent être dans 'camerounmaison-images' !"
+        )
 
-        # Bucket 1 contient les 4 fichiers originaux
-        assert len(primary_bucket.files) == 4
-        # Bucket 2 ('camerounmaison-images') contient UNIQUEMENT les 2 images x 3 tailles WebP = 6 fichiers dans le même dossier !
-        assert len(webp_bucket.files) == 6, f"Attendu 6 fichiers WebP, obtenu {list(webp_bucket.files.keys())}"
+        # Bucket 1 contient les 15 fichiers originaux (tout le dossier est bien sauvegardé)
+        assert len(primary_bucket.files) == 15
+        # Bucket 2 ('camerounmaison-images') contient UNIQUEMENT les 10 premières images racine x 3 tailles WebP = 30 fichiers !
+        assert len(webp_bucket.files) == 30, f"Attendu 30 fichiers WebP, obtenu {len(webp_bucket.files)}"
+        assert all(
+            "photo_11" not in k and "photo_12" not in k and "salon" not in k
+            for k in webp_bucket.files.keys()
+        ), "Les photos 11+, et les photos de sous-dossiers ne doivent PAS être converties en WebP !"
 
         expected_specs = [
-            ("TV_888 - Villa Bastos/facade_400.webp", 400, 20),
-            ("TV_888 - Villa Bastos/facade_800.webp", 800, 60),
-            ("TV_888 - Villa Bastos/facade_1600.webp", 1600, 180),
-            ("TV_888 - Villa Bastos/Interieur/salon_400.webp", 400, 20),
-            ("TV_888 - Villa Bastos/Interieur/salon_800.webp", 800, 60),
-            ("TV_888 - Villa Bastos/Interieur/salon_1600.webp", 1600, 180),
+            ("TV_888 - Villa Bastos/photo_1_400.webp", 400, 20),
+            ("TV_888 - Villa Bastos/photo_1_800.webp", 800, 60),
+            ("TV_888 - Villa Bastos/photo_1_1600.webp", 1600, 180),
+            ("TV_888 - Villa Bastos/photo_2_400.webp", 400, 20),
+            ("TV_888 - Villa Bastos/photo_2_800.webp", 800, 60),
+            ("TV_888 - Villa Bastos/photo_2_1600.webp", 1600, 180),
         ]
         for key, expected_longest, max_kb in expected_specs:
             assert key in webp_bucket.files, f"Clé WebP manquante : {key}"
@@ -501,24 +512,27 @@ def run_tests() -> None:
                 f"{key}: poids {size_kb:.1f} Ko dépasse la cible max ({max_kb} Ko)"
             )
 
-        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 6 URLs WebP sont toujours retournées
+        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 30 URLs WebP sont toujours retournées
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()
         _, _, webps_again, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
         assert state_again == "identical"
         assert len(primary_bucket.upload_calls) == 0
         assert len(webp_bucket.upload_calls) == 0
-        assert len(webps_again) == 6
+        assert len(webps_again) == 30
 
-        # Suppression de salon.png en local -> ses 3 variantes WebP doivent être supprimées du 2e bucket !
-        photo_sub.unlink()
+        # Suppression de photo_1.jpg en local -> ses 3 variantes WebP doivent être supprimées et photo_11.jpg entre dans le top 10 !
+        (webp_test_dir / "photo_1.jpg").unlink()
         _, _, webps_del, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
         assert state_del == "updated"
-        assert len(webp_bucket.files) == 3
-        assert len(webps_del) == 3
-        assert all("salon_" not in k for k in webp_bucket.files.keys())
+        assert len(webp_bucket.files) == 30
+        assert len(webps_del) == 30
+        assert all("photo_1_" not in k for k in webp_bucket.files.keys())
+        assert "TV_888 - Villa Bastos/photo_11_400.webp" in webp_bucket.files
+        assert "TV_888 - Villa Bastos/photo_11_800.webp" in webp_bucket.files
+        assert "TV_888 - Villa Bastos/photo_11_1600.webp" in webp_bucket.files
 
-        # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les WebP sans re-téléverser sur le 1er bucket
+        # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les 30 WebP sans re-téléverser sur le 1er bucket
         webp_bucket.files.clear()
         webp_bucket.payloads.clear()
         primary_bucket.upload_calls.clear()
@@ -526,9 +540,9 @@ def run_tests() -> None:
         _, _, webps_backfill, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
         assert state_backfill == "updated"
         assert len(primary_bucket.upload_calls) == 0, "Le 1er bucket ne doit pas re-téléverser les fichiers déjà présents !"
-        assert len(webp_bucket.upload_calls) == 3, "Les 3 variantes WebP manquantes doivent être créées sur le 2e bucket !"
-        assert len(webps_backfill) == 3
-        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), colonne Excel 'camerounmaison-images' après 'Statut', poids cibles et sync différentielle validés à 100% !")
+        assert len(webp_bucket.upload_calls) == 30, "Les 30 variantes WebP manquantes (10 photos x 3 tailles) doivent être créées sur le 2e bucket !"
+        assert len(webps_backfill) == 30
+        print("   -> OK : 2e bucket WebP limité aux 10 premières photos racine (400px / 800px / 1600px), colonne Excel 'camerounmaison-images' et sync différentielle validés à 100% !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

@@ -21,6 +21,7 @@ IMAGE_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 VIDEO_EXTENSIONS: Set[str] = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 DOC_EXTENSIONS: Set[str] = {".txt", ".pdf", ".doc", ".docx", ".csv", ".rtf"}
 ALL_ALLOWED_EXTENSIONS: Set[str] = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS | DOC_EXTENSIONS
+MAX_ROOT_IMAGES: int = 10
 
 
 def natural_sort_key(path: Path) -> List[object]:
@@ -503,12 +504,19 @@ class B2UploaderService:
         ]
 
         # Détection des différences sur le deuxième bucket WebP (si activé)
+        # Seules les 10 premières images situées à la racine du dossier d'origine sont converties en WebP (3 tailles)
+        webp_target_keys: Set[str] = set()
         expected_webp_keys: Set[str] = set()
         if self.webp_bucket is not None:
-            for local_path, b2_key, _ in eligible_files:
-                if local_path.suffix.lower() in IMAGE_EXTENSIONS:
+            root_img_count = 0
+            for local_path, b2_key, is_root in eligible_files:
+                if is_root and local_path.suffix.lower() in IMAGE_EXTENSIONS:
+                    webp_target_keys.add(b2_key)
                     for profile in WEBP_VARIANTS:
                         expected_webp_keys.add(make_webp_b2_key(b2_key, profile["suffix"]))
+                    root_img_count += 1
+                    if root_img_count >= MAX_ROOT_IMAGES:
+                        break
 
         missing_webp_keys = [k for k in expected_webp_keys if k not in existing_webp_b2]
         obsolete_webp_keys = [k for k in existing_webp_b2.keys() if k not in expected_webp_keys]
@@ -603,7 +611,8 @@ class B2UploaderService:
             root_updated = False
 
             # Génération et envoi des 3 variantes WebP (400px, 800px, 1600px) dans le deuxième bucket
-            if self.webp_bucket is not None and ext in IMAGE_EXTENSIONS:
+            # uniquement pour les 10 premières images situées à la racine du dossier d'origine
+            if self.webp_bucket is not None and b2_key in webp_target_keys:
                 if not already_present:
                     needed_suffixes = {p["suffix"] for p in WEBP_VARIANTS}
                 else:
@@ -658,7 +667,7 @@ class B2UploaderService:
                         root_updated = True
 
             if is_root:
-                if ext in IMAGE_EXTENSIONS and len(root_image_links) < 10:
+                if ext in IMAGE_EXTENSIONS and len(root_image_links) < MAX_ROOT_IMAGES:
                     root_image_links.append(url)
                     root_updated = True
                 elif ext in VIDEO_EXTENSIONS and len(root_video_links) < 5:

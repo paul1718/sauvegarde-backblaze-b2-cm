@@ -1543,6 +1543,7 @@ class BackblazeUploaderApp(ctk.CTk):
                         image_links=[],
                         video_links=[],
                         status="Dossier vide",
+                        webp_links=[],
                     )
                     self._queue_log(
                         f"  ⚪ Dossier '{excel_dossier_name}' vide : "
@@ -1612,6 +1613,7 @@ class BackblazeUploaderApp(ctk.CTk):
                 def _on_root_links_updated(
                     partial_imgs: List[str],
                     partial_vids: List[str],
+                    partial_webps: List[str],
                     file_idx_in_folder: int,
                     total_in_folder: int,
                 ) -> None:
@@ -1622,9 +1624,10 @@ class BackblazeUploaderApp(ctk.CTk):
                         dossier_name=excel_dossier_name,
                         image_links=partial_imgs,
                         video_links=partial_vids,
+                        webp_links=partial_webps,
                     )
 
-                root_images, root_videos, uploaded_count, _, sync_state = uploader.upload_folder(
+                root_images, root_videos, webp_images, uploaded_count, _, sync_state = uploader.upload_folder(
                     folder_path=folder_path,
                     local_journal_files=local_journal_files,
                     on_file_uploaded=_on_file_done,
@@ -1641,11 +1644,12 @@ class BackblazeUploaderApp(ctk.CTk):
                     image_links=root_images,
                     video_links=root_videos,
                     status="Terminé",
+                    webp_links=webp_images,
                 )
                 vid_scope = "racine/sous-dossiers" if include_subfolder_videos else "racine"
                 self._queue_log(
                     f"  📊 Fichier Excel mis à jour pour '{excel_dossier_name}' "
-                    f"({len(root_images)} image(s) racine, {len(root_videos)} vidéo(s) {vid_scope} — état B2 : {sync_state}).",
+                    f"({len(root_images)} image(s) racine, {len(webp_images)} lien(s) WebP, {len(root_videos)} vidéo(s) {vid_scope} — état B2 : {sync_state}).",
                     "INFO",
                 )
 

@@ -9,7 +9,7 @@ import pandas as pd
 from PIL import Image, ImageDraw
 
 from config_manager import ConfigManager
-from excel_manager import ExcelManager, ALL_STANDARD_COLUMNS
+from excel_manager import ExcelManager, ALL_STANDARD_COLUMNS, WEBP_COLUMN
 from b2_uploader import (
     B2UploaderService,
     resolve_matching_folder,
@@ -130,7 +130,7 @@ def run_tests() -> None:
         uploader = B2UploaderService("k", "a", "b")
         uploader.bucket = FakeB2Bucket()
 
-        imgs, vids, _, _, _ = uploader.upload_folder(folder_prefix)
+        imgs, vids, _, _, _, _ = uploader.upload_folder(folder_prefix)
         ExcelManager.update_row_links(
             excel_path=str(excel_path),
             row_index=folders[1]["row_index"],
@@ -165,6 +165,14 @@ def run_tests() -> None:
         wb = openpyxl.load_workbook(excel_path)
         ws = wb.active
         col_map, _ = ExcelManager._ensure_columns(ws)
+
+        # Vérifier que la colonne 'camerounmaison-image' a bien été insérée JUSTE APRÈS 'Statut'
+        assert WEBP_COLUMN in col_map, "La colonne 'camerounmaison-image' doit exister !"
+        assert col_map[WEBP_COLUMN] == col_map["Statut"] + 1, (
+            f"La colonne '{WEBP_COLUMN}' doit être juste après 'Statut' "
+            f"(Statut={col_map['Statut']}, {WEBP_COLUMN}={col_map[WEBP_COLUMN]})"
+        )
+        assert ws.cell(row=1, column=col_map[WEBP_COLUMN]).value == "camerounmaison-image"
 
         # 1) Vérifier que la ligne 2 (Dossier_Autre_Disque) et la colonne "Quartier" n'ont PAS été supprimées ni écrasées
         assert ws.cell(row=2, column=2).value == "Odza", "La colonne personnalisée Quartier doit être intacte !"
@@ -347,14 +355,14 @@ def run_tests() -> None:
         uploader_vid.bucket = FakeB2Bucket()
 
         # 7a) Option désactivée : uniquement les 2 vidéos racine
-        imgs_off, vids_off, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=False)
+        imgs_off, vids_off, _, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=False)
         assert len(imgs_off) == 1 and imgs_off[0].endswith("img_root1.jpg")
         assert len(vids_off) == 2
         assert vids_off[0].endswith("v_root1.mp4") and vids_off[1].endswith("v_root2.mp4")
 
         # 7b) Option activée : les 2 vidéos racine en priorité + 3 vidéos des sous-dossiers = quota de 5 atteint
         #     Les images restent strictement limitées à la racine (1 seule image) !
-        imgs_on, vids_on, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
+        imgs_on, vids_on, _, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
         assert len(imgs_on) == 1 and imgs_on[0].endswith("img_root1.jpg"), (
             "Les images des sous-dossiers ne doivent JAMAIS être ajoutées aux liens !"
         )
@@ -370,7 +378,7 @@ def run_tests() -> None:
         (vid_test_dir / "v_root4.mp4").write_bytes(b"v_r4")
         (vid_test_dir / "v_root5.mp4").write_bytes(b"v_r5")
         (vid_test_dir / "v_root6.mp4").write_bytes(b"v_r6")
-        _, vids_full_root, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
+        _, vids_full_root, _, _, _, _ = uploader_vid.upload_folder(vid_test_dir, include_subfolder_videos=True)
         assert len(vids_full_root) == 5
         assert all("SousDossier" not in u for u in vids_full_root), (
             "Si le quota de 5 vidéos est atteint à la racine, aucun lien de sous-dossier ne doit être pris !"
@@ -381,7 +389,7 @@ def run_tests() -> None:
         (vid_only_sub_dir / "Clips").mkdir(parents=True)
         (vid_only_sub_dir / "Clips" / "clip1.mp4").write_bytes(b"c1")
         (vid_only_sub_dir / "Clips" / "clip2.mov").write_bytes(b"c2")
-        _, vids_sub_only, _, _, _ = uploader_vid.upload_folder(vid_only_sub_dir, include_subfolder_videos=True)
+        _, vids_sub_only, _, _, _, _ = uploader_vid.upload_folder(vid_only_sub_dir, include_subfolder_videos=True)
         assert len(vids_sub_only) == 2
         assert vids_sub_only[0].endswith("Clips/clip1.mp4") and vids_sub_only[1].endswith("Clips/clip2.mov")
         print("   -> OK : Complément des 5 liens vidéos depuis les sous-dossiers validé à 100% (uniquement pour les vidéos) !")
@@ -424,11 +432,48 @@ def run_tests() -> None:
         uploader_dual.bucket = primary_bucket
         uploader_dual.webp_bucket = webp_bucket
 
-        imgs_dual, vids_dual, total_dual, _, state_dual = uploader_dual.upload_folder(webp_test_dir)
+        imgs_dual, vids_dual, webps_dual, total_dual, _, state_dual = uploader_dual.upload_folder(webp_test_dir)
         assert state_dual == "created"
         assert len(imgs_dual) == 1
         assert len(vids_dual) == 1
+        assert len(webps_dual) == 6
         assert total_dual == 4
+
+        # Vérification de l'écriture dans la colonne Excel 'camerounmaison-image' (juste après 'Statut')
+        excel_webp_path = parent / "test_camerounmaison_image.xlsx"
+        ExcelManager.create_source_from_directory(str(excel_webp_path), str(parent))
+        wb_tpl = openpyxl.load_workbook(excel_webp_path)
+        ws_tpl = wb_tpl.active
+        assert ws_tpl.cell(row=1, column=1).value == "Dossier"
+        assert ws_tpl.cell(row=1, column=2).value == "Statut"
+        assert ws_tpl.cell(row=1, column=3).value == "camerounmaison-image"
+        assert ws_tpl.cell(row=1, column=4).value == "Image_1"
+        wb_tpl.close()
+
+        ExcelManager.update_row_links(
+            excel_path=str(excel_webp_path),
+            row_index=2,
+            dossier_name="TV_888 - Villa Bastos",
+            image_links=imgs_dual,
+            video_links=vids_dual,
+            status="Terminé",
+            webp_links=webps_dual,
+        )
+        wb_check = openpyxl.load_workbook(excel_webp_path)
+        ws_check = wb_check.active
+        col_map_check, _ = ExcelManager._ensure_columns(ws_check)
+        target_r = ExcelManager._find_target_row(ws_check, col_map_check["Dossier"], 2, "TV_888 - Villa Bastos")
+        cell_webp_val = ws_check.cell(row=target_r, column=col_map_check["camerounmaison-image"]).value
+        wb_check.close()
+        assert isinstance(cell_webp_val, str)
+        parts_webp = cell_webp_val.split(",")
+        assert len(parts_webp) == 6, f"Attendu 6 URLs WebP séparées par virgule, obtenu {len(parts_webp)}"
+        assert parts_webp[0].endswith("facade_400.webp")
+        assert parts_webp[1].endswith("facade_800.webp")
+        assert parts_webp[2].endswith("facade_1600.webp")
+        assert parts_webp[3].endswith("salon_400.webp")
+        assert parts_webp[4].endswith("salon_800.webp")
+        assert parts_webp[5].endswith("salon_1600.webp")
 
         # Bucket 1 contient les 4 fichiers originaux
         assert len(primary_bucket.files) == 4
@@ -456,19 +501,21 @@ def run_tests() -> None:
                 f"{key}: poids {size_kb:.1f} Ko dépasse la cible max ({max_kb} Ko)"
             )
 
-        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets
+        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 6 URLs WebP sont toujours retournées
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()
-        _, _, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
+        _, _, webps_again, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
         assert state_again == "identical"
         assert len(primary_bucket.upload_calls) == 0
         assert len(webp_bucket.upload_calls) == 0
+        assert len(webps_again) == 6
 
         # Suppression de salon.png en local -> ses 3 variantes WebP doivent être supprimées du 2e bucket !
         photo_sub.unlink()
-        _, _, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
+        _, _, webps_del, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
         assert state_del == "updated"
         assert len(webp_bucket.files) == 3
+        assert len(webps_del) == 3
         assert all("salon_" not in k for k in webp_bucket.files.keys())
 
         # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les WebP sans re-téléverser sur le 1er bucket
@@ -476,11 +523,12 @@ def run_tests() -> None:
         webp_bucket.payloads.clear()
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()
-        _, _, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
+        _, _, webps_backfill, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
         assert state_backfill == "updated"
         assert len(primary_bucket.upload_calls) == 0, "Le 1er bucket ne doit pas re-téléverser les fichiers déjà présents !"
         assert len(webp_bucket.upload_calls) == 3, "Les 3 variantes WebP manquantes doivent être créées sur le 2e bucket !"
-        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), poids cibles, sync différentielle et nettoyage validés à 100% !")
+        assert len(webps_backfill) == 3
+        print("   -> OK : 2e bucket WebP (400px / 800px / 1600px), colonne Excel 'camerounmaison-image' après 'Statut', poids cibles et sync différentielle validés à 100% !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

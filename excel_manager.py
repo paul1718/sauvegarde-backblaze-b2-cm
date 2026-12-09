@@ -11,12 +11,14 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 
+WEBP_COLUMN: str = "camerounmaison-image"
+
 MEDIA_COLUMNS: List[str] = (
     [f"Image_{i}" for i in range(1, 11)]
     + [f"Video_{i}" for i in range(1, 6)]
 )
 
-ALL_STANDARD_COLUMNS: List[str] = ["Dossier", "Statut"] + MEDIA_COLUMNS
+ALL_STANDARD_COLUMNS: List[str] = ["Dossier", "Statut", WEBP_COLUMN] + MEDIA_COLUMNS
 
 
 class ExcelPermissionError(Exception):
@@ -113,6 +115,7 @@ class ExcelManager:
         image_links: Optional[List[str]],
         video_links: Optional[List[str]],
         status: Optional[str],
+        webp_links: Optional[List[str]] = None,
     ) -> None:
         """Enregistre la transaction en cours dans un journal WAL atomique avec fsync avant de toucher au fichier Excel."""
         wal_path = cls._get_wal_path(path)
@@ -122,6 +125,7 @@ class ExcelManager:
             "dossier_name": dossier_name,
             "image_links": image_links,
             "video_links": video_links,
+            "webp_links": webp_links,
             "status": status,
             "timestamp": time.time(),
         }
@@ -198,6 +202,11 @@ class ExcelManager:
                     val = vid_links[i - 1] if (i - 1) < len(vid_links) else ""
                     ws.cell(row=target_row, column=col_map[f"Video_{i}"], value=val if val else None)
 
+            webp_links = wal_data.get("webp_links")
+            if isinstance(webp_links, list):
+                joined_webp = ",".join(str(u).strip() for u in webp_links if str(u).strip())
+                ws.cell(row=target_row, column=col_map[WEBP_COLUMN], value=joined_webp if joined_webp else None)
+
             status = wal_data.get("status")
             if status:
                 sc = ws.cell(row=target_row, column=col_map["Statut"], value=str(status))
@@ -211,9 +220,10 @@ class ExcelManager:
     @classmethod
     def _ensure_columns(cls, ws: openpyxl.worksheet.worksheet.Worksheet) -> Tuple[Dict[str, int], bool]:
         """
-        Repère les colonnes existantes ('Dossier', 'Statut', 'Image_1'..'Image_10', 'Video_1'..'Video_5')
-        sans jamais supprimer ni écraser les autres colonnes du fichier Excel.
-        Crée dans les colonnes suivantes celles qui manquent encore.
+        Repère les colonnes existantes ('Dossier', 'Statut', 'camerounmaison-image',
+        'Image_1'..'Image_10', 'Video_1'..'Video_5') sans jamais supprimer ni écraser
+        les autres colonnes du fichier Excel.
+        Crée celles qui manquent, en plaçant toujours 'camerounmaison-image' juste après 'Statut'.
         """
         col_map: Dict[str, int] = {}
         max_col = max(ws.max_column or 1, 1)
@@ -227,6 +237,8 @@ class ExcelManager:
                 col_map["Dossier"] = col_idx
             elif norm in ("statut", "status", "état", "etat") and "Statut" not in col_map:
                 col_map["Statut"] = col_idx
+            elif norm == WEBP_COLUMN.lower() and WEBP_COLUMN not in col_map:
+                col_map[WEBP_COLUMN] = col_idx
             else:
                 for media_col in MEDIA_COLUMNS:
                     if norm == media_col.lower() and media_col not in col_map:
@@ -246,7 +258,52 @@ class ExcelManager:
         header_fill = PatternFill(start_color="102A5E", end_color="102A5E", fill_type="solid")
         header_font = Font(color="FFFFFF", bold=True, size=11)
 
-        for col_name in ["Statut"] + MEDIA_COLUMNS:
+        # 1. S'assurer que 'Statut' existe en premier
+        if "Statut" not in col_map:
+            last_used_col += 1
+            col_map["Statut"] = last_used_col
+            c = ws.cell(row=1, column=last_used_col, value="Statut")
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            ws.column_dimensions[get_column_letter(last_used_col)].width = 20
+            modified = True
+
+        # 2. S'assurer que 'camerounmaison-image' est placé juste après 'Statut'
+        if WEBP_COLUMN not in col_map:
+            insert_at = col_map["Statut"] + 1
+            if insert_at <= last_used_col:
+                # Décale les largeurs de colonnes existantes vers la droite avant insertion
+                old_widths: Dict[int, Any] = {}
+                for c_idx in range(insert_at, last_used_col + 1):
+                    letter = get_column_letter(c_idx)
+                    if letter in ws.column_dimensions:
+                        old_widths[c_idx] = ws.column_dimensions[letter].width
+
+                ws.insert_cols(insert_at)
+
+                for c_idx, width_val in old_widths.items():
+                    if width_val is not None:
+                        ws.column_dimensions[get_column_letter(c_idx + 1)].width = width_val
+
+                # Met à jour col_map pour toutes les colonnes décalées vers la droite
+                for k, v in list(col_map.items()):
+                    if v >= insert_at:
+                        col_map[k] = v + 1
+                last_used_col += 1
+            else:
+                last_used_col = insert_at
+
+            col_map[WEBP_COLUMN] = insert_at
+            c = ws.cell(row=1, column=insert_at, value=WEBP_COLUMN)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            ws.column_dimensions[get_column_letter(insert_at)].width = 60
+            modified = True
+
+        # 3. Ajouter les colonnes médias manquantes (Image_1..10, Video_1..5)
+        for col_name in MEDIA_COLUMNS:
             if col_name not in col_map:
                 last_used_col += 1
                 col_map[col_name] = last_used_col
@@ -255,7 +312,7 @@ class ExcelManager:
                 c.font = header_font
                 c.alignment = Alignment(horizontal="center", vertical="center")
                 col_letter = get_column_letter(last_used_col)
-                ws.column_dimensions[col_letter].width = 20 if col_name == "Statut" else 36
+                ws.column_dimensions[col_letter].width = 36
                 modified = True
 
         return col_map, modified
@@ -386,14 +443,21 @@ class ExcelManager:
         image_links: List[str],
         video_links: List[str],
         status: Optional[str] = None,
+        webp_links: Optional[List[str]] = None,
     ) -> None:
         path = Path(excel_path)
         wb = cls._load_workbook_safe(path)
-        cls._record_wal_entry(path, row_index, dossier_name, image_links, video_links, status)
+        cls._record_wal_entry(path, row_index, dossier_name, image_links, video_links, status, webp_links)
         ws = wb.active
 
         col_map, _ = cls._ensure_columns(ws)
         target_row = cls._find_target_row(ws, col_map["Dossier"], row_index, dossier_name)
+
+        if webp_links is not None:
+            joined_webp = ",".join(str(u).strip() for u in webp_links if str(u).strip())
+            webp_cell = ws.cell(row=target_row, column=col_map[WEBP_COLUMN])
+            if (webp_cell.value or "") != joined_webp:
+                webp_cell.value = joined_webp if joined_webp != "" else None
 
         for i in range(1, 11):
             col_idx = col_map[f"Image_{i}"]
@@ -455,7 +519,8 @@ class ExcelManager:
 
         ws.column_dimensions["A"].width = 34
         ws.column_dimensions["B"].width = 20
-        for col_idx in range(3, len(ALL_STANDARD_COLUMNS) + 1):
+        ws.column_dimensions["C"].width = 60
+        for col_idx in range(4, len(ALL_STANDARD_COLUMNS) + 1):
             ws.column_dimensions[get_column_letter(col_idx)].width = 36
         ws.row_dimensions[1].height = 24
         ws.freeze_panes = "C2"

@@ -456,9 +456,9 @@ class B2UploaderService:
         folder_path: Path,
         local_journal_files: Optional[Dict[str, Any]] = None,
         on_file_uploaded: Optional[Callable[[int, Path, str, str], None]] = None,
-        on_root_links_updated: Optional[Callable[[List[str], List[str], int, int], None]] = None,
+        on_root_links_updated: Optional[Callable[[List[str], List[str], List[str], int, int], None]] = None,
         include_subfolder_videos: bool = False,
-    ) -> Tuple[List[str], List[str], int, int, str]:
+    ) -> Tuple[List[str], List[str], List[str], int, int, str]:
         """
         Compare le dossier source local `folder_path` avec le dossier sauvegardé sur B2 :
         - Si le dossier est déjà sauvegardé et 100% identique sur B2 : ne fait aucun téléversement,
@@ -565,6 +565,7 @@ class B2UploaderService:
 
         root_image_links: List[str] = []
         root_video_links: List[str] = []
+        webp_image_links: List[str] = []
         total_files = len(eligible_files)
         total_bytes = 0
 
@@ -594,6 +595,8 @@ class B2UploaderService:
                         "SUCCESS",
                     )
 
+            root_updated = False
+
             # Génération et envoi des 3 variantes WebP (400px, 800px, 1600px) dans le deuxième bucket
             if self.webp_bucket is not None and ext in IMAGE_EXTENSIONS:
                 if not already_present:
@@ -605,6 +608,7 @@ class B2UploaderService:
                         if make_webp_b2_key(b2_key, p["suffix"]) not in existing_webp_b2
                     }
 
+                uploaded_webp_urls: Dict[str, str] = {}
                 if needed_suffixes:
                     try:
                         variants = convert_image_to_webp_variants(local_path, only_suffixes=needed_suffixes)
@@ -612,12 +616,13 @@ class B2UploaderService:
                         for var in variants:
                             self._check_pause_and_stop()
                             webp_key = make_webp_b2_key(b2_key, var["suffix"])
-                            self._upload_bytes_resilient(
+                            webp_url = self._upload_bytes_resilient(
                                 data=var["data"],
                                 b2_key=webp_key,
                                 content_type="image/webp",
                                 display_name=f"{local_path.name} ({var['label']} {var['max_dim']}px)",
                             )
+                            uploaded_webp_urls[var["suffix"]] = webp_url
                             summary_parts.append(
                                 f"{var['max_dim']}px ({format_size(len(var['data']))})"
                             )
@@ -635,7 +640,18 @@ class B2UploaderService:
                             "WARN",
                         )
 
-            root_updated = False
+                # Collecte ordonnée des 3 liens WebP (_400, _800, _1600) pour la colonne Excel 'camerounmaison-image'
+                for profile in WEBP_VARIANTS:
+                    suffix = profile["suffix"]
+                    webp_key = make_webp_b2_key(b2_key, suffix)
+                    if suffix in uploaded_webp_urls:
+                        webp_image_links.append(uploaded_webp_urls[suffix])
+                        root_updated = True
+                    elif webp_key in existing_webp_b2:
+                        raw_webp_url = self.webp_bucket.get_download_url(webp_key)
+                        webp_image_links.append(normalize_b2_url(raw_webp_url))
+                        root_updated = True
+
             if is_root:
                 if ext in IMAGE_EXTENSIONS and len(root_image_links) < 10:
                     root_image_links.append(url)
@@ -651,6 +667,6 @@ class B2UploaderService:
                 on_file_uploaded(file_size, local_path, b2_key, url)
 
             if (root_updated or idx == total_files) and on_root_links_updated:
-                on_root_links_updated(root_image_links, root_video_links, idx, total_files)
+                on_root_links_updated(root_image_links, root_video_links, webp_image_links, idx, total_files)
 
-        return root_image_links, root_video_links, total_files, total_bytes, sync_state
+        return root_image_links, root_video_links, webp_image_links, total_files, total_bytes, sync_state

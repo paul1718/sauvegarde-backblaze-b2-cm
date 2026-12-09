@@ -1,7 +1,7 @@
 {
-    "version": "1.6.0",
+    "version": "1.6.1",
     "published_at": "2026-12-09",
-    "description": "Ajout de la synchronisation automatique vers le deuxième bucket WebP (camerounmaison-images) avec conversion de chaque image en 3 tailles WebP optimisées : 400px (10-20 Ko), 800px (40-60 Ko) et 1600px (100-180 Ko).",
+    "description": "Ajout de la colonne Excel 'camerounmaison-image' placée juste après 'Statut' regroupant tous les liens WebP (400px, 800px, 1600px) de chaque annonce dans une seule cellule séparés par une virgule.",
     "files": [
         "version.json",
         "app.py",

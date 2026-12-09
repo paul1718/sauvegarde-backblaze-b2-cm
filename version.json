@@ -1,7 +1,7 @@
 {
-    "version": "1.6.2",
+    "version": "1.6.3",
     "published_at": "2026-12-09",
-    "description": "Renommage de la colonne Excel WebP en 'camerounmaison-images' (placée juste après 'Statut').",
+    "description": "Correction du démarrage de l'exécutable (.exe) : rétrocompatibilité d'import au lancement des anciens exécutables + recompilation complète.",
     "files": [
         "version.json",
         "app.py",

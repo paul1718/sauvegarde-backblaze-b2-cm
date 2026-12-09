@@ -52,6 +52,11 @@ def normalize_b2_url(raw_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, encoded_path, parts.query, parts.fragment))
 
 
+def is_tav_folder(excel_dossier_name: str, folder_path: Optional[Path] = None) -> bool:
+    """Stub de rétrocompatibilité uniquement pour éviter un ImportError au démarrage d'anciens exécutables .exe."""
+    return False
+
+
 def resolve_matching_folder(parent_dir: Path, excel_dossier_name: str) -> Optional[Path]:
     """
     Recherche dans `parent_dir` le dossier correspondant à `excel_dossier_name` :

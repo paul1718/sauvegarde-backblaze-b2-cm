@@ -1,7 +1,7 @@
 {
-    "version": "1.6.5",
+    "version": "1.6.6",
     "published_at": "2026-12-11",
-    "description": "Remplacement automatique du préfixe URL des images WebP dans Excel ('https://f005.backblazeb2.com/file/camerounmaison-images/' -> 'https://image.camerounmaison.com/').",
+    "description": "Correction des variantes WebP _800 et _1600 identiques pour les photos sources <= 800px : redimensionnement exact aux 3 tailles (400px, 800px, 1600px) et auto-réparation des doublons déjà sur B2.",
     "files": [
         "version.json",
         "app.py",

@@ -533,7 +533,30 @@ class B2UploaderService:
                     if root_img_count >= MAX_ROOT_IMAGES:
                         break
 
-        missing_webp_keys = [k for k in expected_webp_keys if k not in existing_webp_b2]
+        # Détecte aussi d'éventuelles variantes WebP déjà sur B2 ayant la même taille exacte (_800 == _1600 ou _400 == _800)
+        # afin de les regénérer automatiquement avec les vraies dimensions distinctes.
+        duplicate_webp_keys: Set[str] = set()
+        if self.webp_bucket is not None:
+            for b2_key in webp_target_keys:
+                k400 = make_webp_b2_key(b2_key, "_400")
+                k800 = make_webp_b2_key(b2_key, "_800")
+                k1600 = make_webp_b2_key(b2_key, "_1600")
+                if (
+                    k800 in existing_webp_b2
+                    and k1600 in existing_webp_b2
+                    and existing_webp_b2[k800]["size"] == existing_webp_b2[k1600]["size"]
+                ):
+                    duplicate_webp_keys.add(k1600)
+                if (
+                    k400 in existing_webp_b2
+                    and k800 in existing_webp_b2
+                    and existing_webp_b2[k400]["size"] == existing_webp_b2[k800]["size"]
+                ):
+                    duplicate_webp_keys.add(k800)
+
+        missing_webp_keys = [
+            k for k in expected_webp_keys if (k not in existing_webp_b2 or k in duplicate_webp_keys)
+        ]
         obsolete_webp_keys = [k for k in existing_webp_b2.keys() if k not in expected_webp_keys]
 
         is_primary_identical = was_already_on_b2 and len(changed_or_new_keys) == 0 and len(obsolete_b2_keys) == 0
@@ -634,7 +657,10 @@ class B2UploaderService:
                     needed_suffixes = {
                         p["suffix"]
                         for p in WEBP_VARIANTS
-                        if make_webp_b2_key(b2_key, p["suffix"]) not in existing_webp_b2
+                        if (
+                            make_webp_b2_key(b2_key, p["suffix"]) not in existing_webp_b2
+                            or make_webp_b2_key(b2_key, p["suffix"]) in duplicate_webp_keys
+                        )
                     }
 
                 uploaded_webp_urls: Dict[str, str] = {}

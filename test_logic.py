@@ -525,6 +525,30 @@ def run_tests() -> None:
             "https://image.camerounmaison.com/TV_888%20-%20Villa%20Bastos/photo_1_400.webp"
         )
 
+        # 8b) Régression : une petite photo source (ex: 720x540 ou 800x600) doit aussi produire
+        #     3 variantes STRICTEMENT distinctes (400px, 800px, 1600px), jamais _800 == _1600 !
+        small_photo = parent / "petite_whatsapp_720x540.jpg"
+        _make_sample_photo(small_photo, 720, 540, seed=123)
+        small_variants = convert_image_to_webp_variants(small_photo)
+        assert len(small_variants) == 3
+        by_suffix = {v["suffix"]: v for v in small_variants}
+        assert max(by_suffix["_400"]["width"], by_suffix["_400"]["height"]) == 400
+        assert max(by_suffix["_800"]["width"], by_suffix["_800"]["height"]) == 800
+        assert max(by_suffix["_1600"]["width"], by_suffix["_1600"]["height"]) == 1600
+        assert by_suffix["_800"]["data"] != by_suffix["_1600"]["data"], (
+            "Les variantes _800 et _1600 ne doivent JAMAIS être identiques !"
+        )
+        assert by_suffix["_400"]["data"] != by_suffix["_800"]["data"]
+
+        # 8c) Auto-réparation : si _800 et _1600 avaient la même taille sur B2, upload_folder régénère _1600
+        k800_p1 = "TV_888 - Villa Bastos/photo_1_800.webp"
+        k1600_p1 = "TV_888 - Villa Bastos/photo_1_1600.webp"
+        webp_bucket.files[k1600_p1].size = webp_bucket.files[k800_p1].size
+        webp_bucket.upload_calls.clear()
+        _, _, _, _, _, state_repair = uploader_dual.upload_folder(webp_test_dir)
+        assert state_repair == "updated"
+        assert k1600_p1 in webp_bucket.upload_calls, "La variante _1600 identique à _800 doit être auto-réparée !"
+
         # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 30 URLs WebP sont toujours retournées
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()

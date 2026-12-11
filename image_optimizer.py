@@ -68,13 +68,17 @@ def _encode_webp_bytes(img: Image.Image, quality: int, method: int = 4) -> bytes
     return buf.getvalue()
 
 
-def _resize_longest_side(img: Image.Image, max_dim: int) -> Image.Image:
-    """Redimensionne l'image pour que son côté le plus grand soit au maximum `max_dim` px (sans agrandir)."""
+def _resize_longest_side(img: Image.Image, target_dim: int) -> Image.Image:
+    """
+    Redimensionne l'image pour que son côté le plus grand soit exactement `target_dim` px
+    (en conservant strictement le ratio d'aspect), afin que les 3 tailles
+    (_400, _800, _1600) soient toujours distinctes même pour une photo source <= 800 px.
+    """
     w, h = img.size
     longest = max(w, h)
-    if longest <= max_dim:
+    if longest == target_dim:
         return img.copy()
-    scale = max_dim / float(longest)
+    scale = target_dim / float(longest)
     new_w = max(1, int(round(w * scale)))
     new_h = max(1, int(round(h * scale)))
     return img.resize((new_w, new_h), Image.Resampling.LANCZOS)

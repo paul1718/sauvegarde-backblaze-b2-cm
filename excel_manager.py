@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import time
 import zipfile
@@ -12,6 +13,15 @@ from openpyxl.utils import get_column_letter
 
 
 WEBP_COLUMN: str = "camerounmaison-images"
+WEBP_PUBLIC_BASE_URL: str = "https://image.camerounmaison.com/"
+_WEBP_B2_PREFIX_RE = re.compile(r"^https?://[^/]+/file/camerounmaison-images/", re.IGNORECASE)
+
+
+def _rewrite_webp_url_for_excel(url: str) -> str:
+    clean = str(url).strip()
+    if not clean:
+        return ""
+    return _WEBP_B2_PREFIX_RE.sub(WEBP_PUBLIC_BASE_URL, clean, count=1)
 
 MEDIA_COLUMNS: List[str] = (
     [f"Image_{i}" for i in range(1, 11)]
@@ -204,7 +214,9 @@ class ExcelManager:
 
             webp_links = wal_data.get("webp_links")
             if isinstance(webp_links, list):
-                joined_webp = ",".join(str(u).strip() for u in webp_links if str(u).strip())
+                joined_webp = ",".join(
+                    rewritten for u in webp_links if (rewritten := _rewrite_webp_url_for_excel(u))
+                )
                 ws.cell(row=target_row, column=col_map[WEBP_COLUMN], value=joined_webp if joined_webp else None)
 
             status = wal_data.get("status")
@@ -457,7 +469,9 @@ class ExcelManager:
         target_row = cls._find_target_row(ws, col_map["Dossier"], row_index, dossier_name)
 
         if webp_links is not None:
-            joined_webp = ",".join(str(u).strip() for u in webp_links if str(u).strip())
+            joined_webp = ",".join(
+                rewritten for u in webp_links if (rewritten := _rewrite_webp_url_for_excel(u))
+            )
             webp_cell = ws.cell(row=target_row, column=col_map[WEBP_COLUMN])
             if (webp_cell.value or "") != joined_webp:
                 webp_cell.value = joined_webp if joined_webp != "" else None

@@ -472,6 +472,12 @@ def run_tests() -> None:
         assert isinstance(cell_webp_val, str)
         parts_webp = cell_webp_val.split(",")
         assert len(parts_webp) == 30, f"Attendu 30 URLs WebP séparées par virgule, obtenu {len(parts_webp)}"
+        assert all(u.startswith("https://image.camerounmaison.com/") for u in parts_webp), (
+            f"Toutes les URLs WebP doivent commencer par 'https://image.camerounmaison.com/' : {parts_webp[0]}"
+        )
+        assert all("backblazeb2.com" not in u for u in parts_webp), (
+            "Aucun préfixe Backblaze B2 ne doit rester dans la colonne 'camerounmaison-images' !"
+        )
         assert parts_webp[0].endswith("photo_1_400.webp")
         assert parts_webp[1].endswith("photo_1_800.webp")
         assert parts_webp[2].endswith("photo_1_1600.webp")
@@ -511,6 +517,13 @@ def run_tests() -> None:
             assert size_kb <= max_kb * 1.05, (
                 f"{key}: poids {size_kb:.1f} Ko dépasse la cible max ({max_kb} Ko)"
             )
+
+        # Vérifier aussi que le préfixe exact f005.backblazeb2.com/file/camerounmaison-images/ est bien remplacé
+        from b2_uploader import format_webp_public_url
+        sample_f005 = "https://f005.backblazeb2.com/file/camerounmaison-images/TV_888 - Villa Bastos/photo_1_400.webp"
+        assert format_webp_public_url(sample_f005) == (
+            "https://image.camerounmaison.com/TV_888%20-%20Villa%20Bastos/photo_1_400.webp"
+        )
 
         # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 30 URLs WebP sont toujours retournées
         primary_bucket.upload_calls.clear()

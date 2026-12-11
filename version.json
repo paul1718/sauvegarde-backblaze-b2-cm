@@ -1,7 +1,7 @@
 {
-    "version": "1.6.4",
-    "published_at": "2026-12-09",
-    "description": "Conversion WebP (400px / 800px / 1600px) et colonne Excel 'camerounmaison-images' limitées aux 10 premières images du dossier photos d'origine.",
+    "version": "1.6.5",
+    "published_at": "2026-12-11",
+    "description": "Remplacement automatique du préfixe URL des images WebP dans Excel ('https://f005.backblazeb2.com/file/camerounmaison-images/' -> 'https://image.camerounmaison.com/').",
     "files": [
         "version.json",
         "app.py",

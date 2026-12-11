@@ -43,6 +43,9 @@ def format_size(num_bytes: float) -> str:
     return f"{num_bytes:.2f} Po"
 
 
+WEBP_PUBLIC_BASE_URL: str = "https://image.camerounmaison.com/"
+
+
 def normalize_b2_url(raw_url: str) -> str:
     """S'assure que l'URL publique Backblaze B2 est proprement encodée (espaces, accents)."""
     parts = urlsplit(raw_url)
@@ -51,6 +54,18 @@ def normalize_b2_url(raw_url: str) -> str:
     else:
         encoded_path = parts.path
     return urlunsplit((parts.scheme, parts.netloc, encoded_path, parts.query, parts.fragment))
+
+
+def format_webp_public_url(raw_url: str, bucket_name: str = "camerounmaison-images") -> str:
+    """
+    Normalise l'URL d'une image WebP et remplace le préfixe Backblaze B2
+    (ex: 'https://f005.backblazeb2.com/file/camerounmaison-images/')
+    par 'https://image.camerounmaison.com/'.
+    """
+    normalized = normalize_b2_url(raw_url)
+    target_bucket = (bucket_name or "camerounmaison-images").strip()
+    pattern = rf"^https?://[^/]+/file/{re.escape(target_bucket)}/"
+    return re.sub(pattern, WEBP_PUBLIC_BASE_URL, normalized, count=1, flags=re.IGNORECASE)
 
 
 def is_tav_folder(excel_dossier_name: str, folder_path: Optional[Path] = None) -> bool:
@@ -343,7 +358,7 @@ class B2UploaderService:
                     content_type=content_type,
                 )
                 raw_url = self.webp_bucket.get_download_url(b2_key)
-                return normalize_b2_url(raw_url)
+                return format_webp_public_url(raw_url, self.webp_bucket_name)
 
             except UploadCancelledError:
                 raise
@@ -663,7 +678,7 @@ class B2UploaderService:
                         root_updated = True
                     elif webp_key in existing_webp_b2:
                         raw_webp_url = self.webp_bucket.get_download_url(webp_key)
-                        webp_image_links.append(normalize_b2_url(raw_webp_url))
+                        webp_image_links.append(format_webp_public_url(raw_webp_url, self.webp_bucket_name))
                         root_updated = True
 
             if is_root:

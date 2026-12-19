@@ -118,6 +118,7 @@ class BackblazeUploaderApp(ctk.CTk):
 
         self.config_manager = ConfigManager()
         self.config_manager.ensure_windows_run_registry()
+        threading.Thread(target=self.config_manager.ensure_windows_scheduled_task, daemon=True).start()
         self.saved_config = self.config_manager.load()
 
         # File d'attente thread-safe pour les mises à jour de l'interface
@@ -309,7 +310,7 @@ class BackblazeUploaderApp(ctk.CTk):
 
         ctk.CTkLabel(
             info_card,
-            text="• Liens inscrits dans l'Excel initial\n• Préservation des données existantes\n• 'Dossier vide' colorié en rouge\n• Mise à jour différentielle B2",
+            text="• Liens inscrits dans l'Excel initial\n• Préservation des données existantes\n• 'Dossier vide' colorié en rouge\n• Mise à jour différentielle B2\n• Reprise auto après coupure courant",
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
             text_color="#D0E1FD",
             justify="left",
@@ -1037,12 +1038,14 @@ class BackblazeUploaderApp(ctk.CTk):
             )
             self._update_global_badge("Reprise auto", "warning")
             self.status_label.configure(text="⚡ Reprise automatique suite à une coupure de courant...")
-            self.after(800, lambda: self._start_backup(is_power_loss_resume=True))
+            self.after(300, lambda: self._start_backup(is_power_loss_resume=True))
 
     # =========================================================================
     # Mise à jour à distance via GitHub (pour postes distants)
     # =========================================================================
     def _check_remote_updates(self, silent: bool = False) -> None:
+        if silent and (self.is_running or self.config_manager.load_state_journal().get("active_session", False)):
+            return
         if not silent:
             self.update_btn.configure(state="disabled", text="Vérification...")
 
@@ -1364,19 +1367,32 @@ class BackblazeUploaderApp(ctk.CTk):
             )
 
             # Si on redémarre automatiquement après une coupure de courant et que le disque externe / dossier
-            # met quelques secondes à se monter sous Windows, on attend qu'il soit prêt :
-            if is_power_loss_resume and not os.path.isdir(parent_dir):
-                self._queue_log(
-                    f"⏳ En attente de l'initialisation du disque '{parent_dir}' après rallumage de la machine...",
-                    "WARN",
-                )
-                self._queue_status("⏳ Attente de la disponibilité du disque après rallumage...")
-                waited_disk = 0
-                while not os.path.isdir(parent_dir) and waited_disk < 90:
-                    if self.stop_event.is_set():
-                        raise UploadCancelledError("Sauvegarde interrompue par l'utilisateur.")
-                    time.sleep(2.0)
-                    waited_disk += 2
+            # ou le fichier Excel met quelques secondes à se monter sous Windows, on attend qu'ils soient prêts :
+            if is_power_loss_resume:
+                excel_p = Path(source_excel)
+                def _resources_ready() -> bool:
+                    has_parent = os.path.isdir(parent_dir)
+                    has_excel = (
+                        excel_p.exists()
+                        or ExcelManager._get_backup_path(excel_p).exists()
+                        or ExcelManager._get_appdata_backup_path(excel_p).exists()
+                    )
+                    return has_parent and has_excel
+
+                if not _resources_ready():
+                    self._queue_log(
+                        f"⏳ En attente de la disponibilité du disque/fichier Excel ('{parent_dir}') après rallumage de la machine...",
+                        "WARN",
+                    )
+                    self._queue_status("⏳ Attente de la disponibilité du disque et du fichier Excel après rallumage...")
+                    waited_disk = 0
+                    while not _resources_ready() and waited_disk < 300:
+                        if self.stop_event.is_set():
+                            raise UploadCancelledError("Sauvegarde interrompue par l'utilisateur.")
+                        time.sleep(2.0)
+                        waited_disk += 2
+                    if _resources_ready():
+                        self._queue_log("✔ Disque et fichier Excel disponibles ! Reprise immédiate...", "SUCCESS")
 
             folders_info = ExcelManager.read_source_folders(source_excel)
             total_listed = len(folders_info)
@@ -1472,7 +1488,7 @@ class BackblazeUploaderApp(ctk.CTk):
                 pause_event=self.pause_event,
                 stop_event=self.stop_event,
             )
-            uploader.connect()
+            uploader.connect(max_auth_retries=10 if is_power_loss_resume else 5)
             self._queue_log(f"Connecté avec succès à Backblaze B2 ({conn_label}).", "SUCCESS")
 
             folders_done_count = 0

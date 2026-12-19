@@ -1,7 +1,9 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Dict, Any, Optional
 
@@ -134,21 +136,43 @@ class ConfigManager:
             "active_session": False,
             "current_folder": "",
             "last_completed_row_in_run": 0,
-            "uploaded_files": {},
+            "updated_at": 0.0,
         }
-        loaded = safe_read_json(self.local_state_path) or safe_read_json(self.appdata_state_path)
+        local_data = safe_read_json(self.local_state_path)
+        appdata_data = safe_read_json(self.appdata_state_path)
+
+        # Choisit la copie la plus récente (ou la seule disponible si un disque externe/D: met du temps à monter)
+        loaded: Optional[Dict[str, Any]] = None
+        if local_data and appdata_data:
+            t_local = float(local_data.get("updated_at", 0.0) or 0.0)
+            t_appdata = float(appdata_data.get("updated_at", 0.0) or 0.0)
+            if t_appdata > t_local:
+                loaded = appdata_data
+            elif t_local > t_appdata:
+                loaded = local_data
+            else:
+                # À égalité de timestamp, privilégie une session active pour ne jamais rater une reprise
+                loaded = local_data if local_data.get("active_session") else appdata_data
+        else:
+            loaded = local_data or appdata_data
+
         if loaded:
             default_state["active_session"] = bool(loaded.get("active_session", False))
             default_state["current_folder"] = str(loaded.get("current_folder", ""))
             default_state["last_completed_row_in_run"] = int(loaded.get("last_completed_row_in_run", 0))
-            if isinstance(loaded.get("uploaded_files"), dict):
-                default_state["uploaded_files"] = loaded["uploaded_files"]
+            default_state["updated_at"] = float(loaded.get("updated_at", 0.0) or 0.0)
         return default_state
 
     def save_state_journal(self, state: Dict[str, Any]) -> None:
+        compact_state: Dict[str, Any] = {
+            "active_session": bool(state.get("active_session", False)),
+            "current_folder": str(state.get("current_folder", "")),
+            "last_completed_row_in_run": int(state.get("last_completed_row_in_run", 0)),
+            "updated_at": time.time(),
+        }
         for target in (self.local_state_path, self.appdata_state_path):
             try:
-                atomic_write_json(target, state)
+                atomic_write_json(target, compact_state)
             except Exception:
                 pass
 
@@ -201,51 +225,102 @@ class ConfigManager:
         except Exception:
             return False
 
-    def _get_startup_vbs_path(self) -> Optional[Path]:
+    def ensure_windows_scheduled_task(self) -> bool:
+        """
+        Enregistre une tâche planifiée Windows (`BackblazeB2Uploader_AutoResume`)
+        déclenchée automatiquement à l'ouverture de session (`ONLOGON`) comme 3e couche
+        de sécurité en cas de coupure de courant.
+        """
+        if os.name != "nt":
+            return False
+        try:
+            cmd = self.get_launch_command(with_auto_boot_flag=True)
+            res = subprocess.run(
+                [
+                    "schtasks",
+                    "/Create",
+                    "/TN",
+                    "BackblazeB2Uploader_AutoResume",
+                    "/TR",
+                    cmd,
+                    "/SC",
+                    "ONLOGON",
+                    "/F",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+    def _get_startup_dir(self) -> Optional[Path]:
         appdata = os.environ.get("APPDATA")
         if not appdata:
             return None
         startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
         if startup_dir.exists():
+            return startup_dir
+        return None
+
+    def _get_startup_bat_path(self) -> Optional[Path]:
+        startup_dir = self._get_startup_dir()
+        if startup_dir is not None:
+            return startup_dir / "BackblazeB2_AutoResume.bat"
+        return None
+
+    def _get_startup_vbs_path(self) -> Optional[Path]:
+        startup_dir = self._get_startup_dir()
+        if startup_dir is not None:
             return startup_dir / "BackblazeB2_AutoResume.vbs"
         return None
 
     def sync_windows_boot_resume(self, active: bool) -> None:
         """
-        Active ou désactive le lanceur de secours dans le dossier Démarrage de Windows
-        et garantit que la clé de registre Run est présente.
-        Ainsi, dès qu'on rallume la machine après une coupure de courant, Windows lance
-        automatiquement l'application qui reprend là où elle s'était arrêtée.
+        Active ou désactive le lanceur `.bat` dans le dossier Démarrage de Windows
+        et garantit que la clé de registre Run ainsi que la tâche planifiée sont présentes.
+        Ainsi, dès que la machine se rallume après une coupure de courant, Windows lance
+        automatiquement l'application qui reprend exactement là où elle s'était arrêtée.
         """
         self.ensure_windows_run_registry()
-        vbs_path = self._get_startup_vbs_path()
-        if vbs_path is None:
+
+        # Nettoie l'ancien lanceur .vbs (remplacé par .bat plus fiable sous Windows 10/11)
+        old_vbs = self._get_startup_vbs_path()
+        if old_vbs is not None and old_vbs.exists():
+            try:
+                old_vbs.unlink()
+            except Exception:
+                pass
+
+        bat_path = self._get_startup_bat_path()
+        if bat_path is None:
             return
 
         if active:
-            cmd = self.get_launch_command(with_auto_boot_flag=True).replace('"', '""')
-            vbs_content = (
-                'Set WshShell = CreateObject("WScript.Shell")\r\n'
-                f'WshShell.CurrentDirectory = "{self.app_dir}"\r\n'
-                f'WshShell.Run "{cmd}", 1, False\r\n'
+            cmd = self.get_launch_command(with_auto_boot_flag=True)
+            bat_content = (
+                "@echo off\r\n"
+                f'cd /d "{self.app_dir}"\r\n'
+                "timeout /t 8 /nobreak >nul\r\n"
+                f'start "" {cmd}\r\n'
             )
             try:
-                with open(vbs_path, "w", encoding="utf-8") as f:
-                    f.write(vbs_content)
+                with open(bat_path, "w", encoding="utf-8") as f:
+                    f.write(bat_content)
                     f.flush()
                     os.fsync(f.fileno())
             except Exception:
                 pass
         else:
-            if vbs_path.exists():
+            if bat_path.exists():
                 try:
-                    vbs_path.unlink()
+                    bat_path.unlink()
                 except Exception:
                     pass
 
     def record_uploaded_file(self, b2_key: str, file_size: int, url: str) -> None:
-        state = self.load_state_journal()
-        uploaded = state.get("uploaded_files", {})
-        uploaded[b2_key] = {"size": int(file_size), "url": str(url)}
-        state["uploaded_files"] = uploaded
-        self.save_state_journal(state)
+        """Conservé pour compatibilité ; l'état réel sur B2 fait foi sans alourdir state_journal.json."""
+        return None

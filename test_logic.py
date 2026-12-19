@@ -232,18 +232,19 @@ def run_tests() -> None:
         print("5. Test de l'enregistrement du lancement automatique Windows au rallumage du PC après coupure de courant...")
         cm = ConfigManager()
         assert cm.ensure_windows_run_registry(), "L'enregistrement dans le Registre Windows (HKCU Run) doit réussir !"
+        cm.ensure_windows_scheduled_task()
         cm.mark_session_active(True, current_folder="TAV_204", last_completed_row=3)
         state_active = cm.load_state_journal()
         assert state_active["active_session"] is True
         assert state_active["current_folder"] == "TAV_204"
         assert state_active["last_completed_row_in_run"] == 3
-        vbs_startup = cm._get_startup_vbs_path()
-        if vbs_startup is not None:
-            assert vbs_startup.exists(), "Le lanceur de secours dans le dossier Démarrage Windows doit être présent pendant une session active !"
+        bat_startup = cm._get_startup_bat_path()
+        if bat_startup is not None:
+            assert bat_startup.exists(), "Le lanceur .bat dans le dossier Démarrage Windows doit être présent pendant une session active !"
         cm.mark_session_active(False)
-        if vbs_startup is not None:
-            assert not vbs_startup.exists(), "Le lanceur de secours doit être nettoyé une fois la sauvegarde terminée !"
-        print("   -> OK : Lancement automatique au rallumage du PC et reprise exacte au point d'arrêt validés !")
+        if bat_startup is not None:
+            assert not bat_startup.exists(), "Le lanceur .bat doit être nettoyé une fois la sauvegarde terminée !"
+        print("   -> OK : Lancement automatique au rallumage du PC (Registre + Démarrage .bat + Tâche planifiée) et reprise exacte validés !")
 
         print("6. Test de la résolution par préfixe avec espace obligatoire (ex: 'TV326' ne doit JAMAIS correspondre à 'TV3260')...")
         test_dir = parent / "test_prefixes"

@@ -1,7 +1,7 @@
 {
-    "version": "1.6.6",
-    "published_at": "2026-12-11",
-    "description": "Correction des variantes WebP _800 et _1600 identiques pour les photos sources <= 800px : redimensionnement exact aux 3 tailles (400px, 800px, 1600px) et auto-réparation des doublons déjà sur B2.",
+    "version": "1.6.7",
+    "published_at": "2026-12-19",
+    "description": "Renforcement complet de la reprise automatique après coupure de courant : triple démarrage Windows (Registre Run + Démarrage .bat + Tâche planifiée ONLOGON), journal d'état ultra-léger (< 1 Ko) anti-corruption, attente prolongée du montage des disques/Excel et du retour Internet au rallumage.",
     "files": [
         "version.json",
         "app.py",

@@ -30,6 +30,7 @@ class FakeB2Bucket:
         self.bucket_name = bucket_name
         self.files: Dict[str, FakeB2FileVersion] = {}
         self.payloads: Dict[str, bytes] = {}
+        self.content_types: Dict[str, str] = {}
         self.upload_calls: List[str] = []
         self.delete_calls: List[str] = []
 
@@ -59,12 +60,14 @@ class FakeB2Bucket:
         fv = FakeB2FileVersion(file_name, sz, f"id_{len(self.files) + 1}")
         self.files[file_name] = fv
         self.payloads[file_name] = data_bytes
+        self.content_types[file_name] = content_type
         self.upload_calls.append(file_name)
         return fv
 
     def delete_file_version(self, file_id: str, file_name: str) -> None:
         self.files.pop(file_name, None)
         self.payloads.pop(file_name, None)
+        self.content_types.pop(file_name, None)
         self.delete_calls.append(file_name)
 
     def get_download_url(self, file_name: str) -> str:
@@ -166,13 +169,13 @@ def run_tests() -> None:
         ws = wb.active
         col_map, _ = ExcelManager._ensure_columns(ws)
 
-        # Vérifier que la colonne 'camerounmaison-images' a bien été insérée JUSTE APRÈS 'Statut'
-        assert WEBP_COLUMN in col_map, "La colonne 'camerounmaison-images' doit exister !"
+        # Vérifier que la colonne 'camerounmaison-image' a bien été insérée JUSTE APRÈS 'Statut'
+        assert WEBP_COLUMN in col_map, "La colonne 'camerounmaison-image' doit exister !"
         assert col_map[WEBP_COLUMN] == col_map["Statut"] + 1, (
             f"La colonne '{WEBP_COLUMN}' doit être juste après 'Statut' "
             f"(Statut={col_map['Statut']}, {WEBP_COLUMN}={col_map[WEBP_COLUMN]})"
         )
-        assert ws.cell(row=1, column=col_map[WEBP_COLUMN]).value == "camerounmaison-images"
+        assert ws.cell(row=1, column=col_map[WEBP_COLUMN]).value == "camerounmaison-image"
 
         # 1) Vérifier que la ligne 2 (Dossier_Autre_Disque) et la colonne "Quartier" n'ont PAS été supprimées ni écrasées
         assert ws.cell(row=2, column=2).value == "Odza", "La colonne personnalisée Quartier doit être intacte !"
@@ -441,17 +444,18 @@ def run_tests() -> None:
         assert state_dual == "created"
         assert len(imgs_dual) == 10
         assert len(vids_dual) == 1
-        assert len(webps_dual) == 30, f"Attendu 30 liens WebP (10 photos x 3 tailles), obtenu {len(webps_dual)}"
+        assert len(webps_dual) == 31, f"Attendu 31 liens (30 WebP + 1er JPEG), obtenu {len(webps_dual)}"
         assert total_dual == 15  # 12 photos racine + 1 photo sous-dossier + 1 vidéo + 1 doc
 
-        # Vérification de l'écriture dans la colonne Excel 'camerounmaison-images' (juste après 'Statut')
-        excel_webp_path = parent / "test_camerounmaison_images.xlsx"
+        # Vérification de l'écriture dans la colonne Excel 'camerounmaison-image' (juste après 'Statut')
+        # puis des 10 premières images JPEG (_1200.jpg) dans les 10 colonnes suivantes (Image_1..Image_10)
+        excel_webp_path = parent / "test_camerounmaison_image.xlsx"
         ExcelManager.create_source_from_directory(str(excel_webp_path), str(parent))
         wb_tpl = openpyxl.load_workbook(excel_webp_path)
         ws_tpl = wb_tpl.active
         assert ws_tpl.cell(row=1, column=1).value == "Dossier"
         assert ws_tpl.cell(row=1, column=2).value == "Statut"
-        assert ws_tpl.cell(row=1, column=3).value == "camerounmaison-images"
+        assert ws_tpl.cell(row=1, column=3).value == "camerounmaison-image"
         assert ws_tpl.cell(row=1, column=4).value == "Image_1"
         wb_tpl.close()
 
@@ -468,16 +472,20 @@ def run_tests() -> None:
         ws_check = wb_check.active
         col_map_check, _ = ExcelManager._ensure_columns(ws_check)
         target_r = ExcelManager._find_target_row(ws_check, col_map_check["Dossier"], 2, "TV_888 - Villa Bastos")
-        cell_webp_val = ws_check.cell(row=target_r, column=col_map_check["camerounmaison-images"]).value
+        cell_webp_val = ws_check.cell(row=target_r, column=col_map_check["camerounmaison-image"]).value
+        jpeg_cells = [
+            ws_check.cell(row=target_r, column=col_map_check[f"Image_{i}"]).value
+            for i in range(1, 11)
+        ]
         wb_check.close()
         assert isinstance(cell_webp_val, str)
         parts_webp = cell_webp_val.split(",")
-        assert len(parts_webp) == 30, f"Attendu 30 URLs WebP séparées par virgule, obtenu {len(parts_webp)}"
+        assert len(parts_webp) == 31, f"Attendu 31 URLs (30 WebP + 1er JPEG) séparées par virgule, obtenu {len(parts_webp)}"
         assert all(u.startswith("https://image.camerounmaison.com/") for u in parts_webp), (
-            f"Toutes les URLs WebP doivent commencer par 'https://image.camerounmaison.com/' : {parts_webp[0]}"
+            f"Toutes les URLs doivent commencer par 'https://image.camerounmaison.com/' : {parts_webp[0]}"
         )
         assert all("backblazeb2.com" not in u for u in parts_webp), (
-            "Aucun préfixe Backblaze B2 ne doit rester dans la colonne 'camerounmaison-images' !"
+            "Aucun préfixe Backblaze B2 ne doit rester dans la colonne 'camerounmaison-image' !"
         )
         assert parts_webp[0].endswith("photo_1_400.webp")
         assert parts_webp[1].endswith("photo_1_800.webp")
@@ -485,18 +493,48 @@ def run_tests() -> None:
         assert parts_webp[27].endswith("photo_10_400.webp")
         assert parts_webp[28].endswith("photo_10_800.webp")
         assert parts_webp[29].endswith("photo_10_1600.webp")
-        assert all("photo_11" not in u and "photo_12" not in u and "salon" not in u for u in parts_webp), (
-            "Seules les 10 premières photos racine doivent être dans 'camerounmaison-images' !"
+        assert parts_webp[30].endswith("photo_1_1200.jpg"), (
+            f"La 1ère image JPEG doit être incluse dans 'camerounmaison-image' : {parts_webp[30]}"
         )
+        assert all("photo_11" not in u and "photo_12" not in u and "salon" not in u for u in parts_webp), (
+            "Seules les 10 premières photos racine doivent être dans 'camerounmaison-image' !"
+        )
+
+        # Vérification des 10 cellules suivantes (Image_1..Image_10) : uniquement les 10 premières images JPEG en ordre
+        for idx_j, j_url in enumerate(jpeg_cells, start=1):
+            assert isinstance(j_url, str) and j_url.startswith("https://image.camerounmaison.com/"), (
+                f"Image_{idx_j} doit utiliser le domaine public : {j_url}"
+            )
+            assert j_url.endswith(f"photo_{idx_j}_1200.jpg"), (
+                f"Image_{idx_j} attendu photo_{idx_j}_1200.jpg, obtenu {j_url}"
+            )
 
         # Bucket 1 contient les 15 fichiers originaux (tout le dossier est bien sauvegardé)
         assert len(primary_bucket.files) == 15
-        # Bucket 2 ('camerounmaison-images') contient UNIQUEMENT les 10 premières images racine x 3 tailles WebP = 30 fichiers !
-        assert len(webp_bucket.files) == 30, f"Attendu 30 fichiers WebP, obtenu {len(webp_bucket.files)}"
+        # Bucket 2 ('camerounmaison-images') contient UNIQUEMENT les 10 premières images racine x 4 variantes = 40 fichiers !
+        assert len(webp_bucket.files) == 40, f"Attendu 40 fichiers (30 WebP + 10 JPEG), obtenu {len(webp_bucket.files)}"
         assert all(
             "photo_11" not in k and "photo_12" not in k and "salon" not in k
             for k in webp_bucket.files.keys()
-        ), "Les photos 11+, et les photos de sous-dossiers ne doivent PAS être converties en WebP !"
+        ), "Les photos 11+, et les photos de sous-dossiers ne doivent PAS être converties !"
+
+        # Vérification stricte du Content-Type MIME sur Backblaze B2
+        for k, ct in webp_bucket.content_types.items():
+            if k.endswith("_1200.jpg"):
+                assert ct == "image/jpeg", f"{k} doit avoir Content-Type image/jpeg, obtenu {ct}"
+            elif k.endswith(".webp"):
+                assert ct == "image/webp", f"{k} doit avoir Content-Type image/webp, obtenu {ct}"
+
+        # Vérification des variantes _1200.jpg (exactement 1200x630, JPEG RGB sRGB, <= 250 Ko)
+        for jpeg_k in ("TV_888 - Villa Bastos/photo_1_1200.jpg", "TV_888 - Villa Bastos/photo_2_1200.jpg"):
+            assert jpeg_k in webp_bucket.files, f"Clé JPEG manquante : {jpeg_k}"
+            raw_jpg = webp_bucket.payloads[jpeg_k]
+            jpg_kb = len(raw_jpg) / 1024.0
+            with Image.open(io.BytesIO(raw_jpg)) as j_im:
+                assert j_im.format == "JPEG", f"Format attendu JPEG, obtenu {j_im.format}"
+                assert j_im.mode == "RGB", f"Mode attendu RGB, obtenu {j_im.mode}"
+                assert j_im.size == (1200, 630), f"{jpeg_k}: dimensions attendues 1200x630, obtenu {j_im.size}"
+            assert jpg_kb <= 250 * 1.05, f"{jpeg_k}: poids {jpg_kb:.1f} Ko dépasse 250 Ko"
 
         expected_specs = [
             ("TV_888 - Villa Bastos/photo_1_400.webp", 400, 20),
@@ -527,15 +565,17 @@ def run_tests() -> None:
         )
 
         # 8b) Régression : une petite photo source (ex: 720x540 ou 800x600) doit aussi produire
-        #     3 variantes STRICTEMENT distinctes (400px, 800px, 1600px), jamais _800 == _1600 !
+        #     4 variantes STRICTEMENT distinctes (400px, 800px, 1600px WebP + 1200x630 JPG) !
         small_photo = parent / "petite_whatsapp_720x540.jpg"
         _make_sample_photo(small_photo, 720, 540, seed=123)
         small_variants = convert_image_to_webp_variants(small_photo)
-        assert len(small_variants) == 3
+        assert len(small_variants) == 4
         by_suffix = {v["suffix"]: v for v in small_variants}
         assert max(by_suffix["_400"]["width"], by_suffix["_400"]["height"]) == 400
         assert max(by_suffix["_800"]["width"], by_suffix["_800"]["height"]) == 800
         assert max(by_suffix["_1600"]["width"], by_suffix["_1600"]["height"]) == 1600
+        assert (by_suffix["_1200"]["width"], by_suffix["_1200"]["height"]) == (1200, 630)
+        assert by_suffix["_1200"]["content_type"] == "image/jpeg"
         assert by_suffix["_800"]["data"] != by_suffix["_1600"]["data"], (
             "Les variantes _800 et _1600 ne doivent JAMAIS être identiques !"
         )
@@ -550,37 +590,43 @@ def run_tests() -> None:
         assert state_repair == "updated"
         assert k1600_p1 in webp_bucket.upload_calls, "La variante _1600 identique à _800 doit être auto-réparée !"
 
-        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 30 URLs WebP sont toujours retournées
+        # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 31 URLs + 10 JPEG sont toujours retournées
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()
-        _, _, webps_again, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
+        imgs_again, _, webps_again, _, _, state_again = uploader_dual.upload_folder(webp_test_dir)
         assert state_again == "identical"
         assert len(primary_bucket.upload_calls) == 0
         assert len(webp_bucket.upload_calls) == 0
-        assert len(webps_again) == 30
+        assert len(webps_again) == 31
+        assert len(imgs_again) == 10
 
-        # Suppression de photo_1.jpg en local -> ses 3 variantes WebP doivent être supprimées et photo_11.jpg entre dans le top 10 !
+        # Suppression de photo_1.jpg en local -> ses 4 variantes sont supprimées et photo_11.jpg entre dans le top 10 !
         (webp_test_dir / "photo_1.jpg").unlink()
-        _, _, webps_del, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
+        imgs_del, _, webps_del, _, _, state_del = uploader_dual.upload_folder(webp_test_dir)
         assert state_del == "updated"
-        assert len(webp_bucket.files) == 30
-        assert len(webps_del) == 30
+        assert len(webp_bucket.files) == 40
+        assert len(webps_del) == 31
+        assert len(imgs_del) == 10
         assert all("photo_1_" not in k for k in webp_bucket.files.keys())
         assert "TV_888 - Villa Bastos/photo_11_400.webp" in webp_bucket.files
         assert "TV_888 - Villa Bastos/photo_11_800.webp" in webp_bucket.files
         assert "TV_888 - Villa Bastos/photo_11_1600.webp" in webp_bucket.files
+        assert "TV_888 - Villa Bastos/photo_11_1200.jpg" in webp_bucket.files
+        assert webps_del[-1].endswith("photo_2_1200.jpg")
 
-        # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les 30 WebP sans re-téléverser sur le 1er bucket
+        # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les 40 variantes sans re-téléverser sur le 1er bucket
         webp_bucket.files.clear()
         webp_bucket.payloads.clear()
+        webp_bucket.content_types.clear()
         primary_bucket.upload_calls.clear()
         webp_bucket.upload_calls.clear()
-        _, _, webps_backfill, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
+        imgs_backfill, _, webps_backfill, _, _, state_backfill = uploader_dual.upload_folder(webp_test_dir)
         assert state_backfill == "updated"
         assert len(primary_bucket.upload_calls) == 0, "Le 1er bucket ne doit pas re-téléverser les fichiers déjà présents !"
-        assert len(webp_bucket.upload_calls) == 30, "Les 30 variantes WebP manquantes (10 photos x 3 tailles) doivent être créées sur le 2e bucket !"
-        assert len(webps_backfill) == 30
-        print("   -> OK : 2e bucket WebP limité aux 10 premières photos racine (400px / 800px / 1600px), colonne Excel 'camerounmaison-images' et sync différentielle validés à 100% !")
+        assert len(webp_bucket.upload_calls) == 40, "Les 40 variantes manquantes (10 photos x 4 formats) doivent être créées sur le 2e bucket !"
+        assert len(webps_backfill) == 31
+        assert len(imgs_backfill) == 10
+        print("   -> OK : 4 variantes (400/800/1600px WebP + 1200x630 JPG image/jpeg), colonne 'camerounmaison-image' + 10 JPEG suivants validés à 100% !")
 
     # Mise à jour du modèle dossiers.xlsx du projet avec les colonnes complètes s'il est vide
     proj_excel = Path(__file__).resolve().parent / "dossiers.xlsx"

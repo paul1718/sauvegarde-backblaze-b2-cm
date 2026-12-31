@@ -12,7 +12,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 
-WEBP_COLUMN: str = "camerounmaison-images"
+WEBP_COLUMN: str = "camerounmaison-image"
 WEBP_PUBLIC_BASE_URL: str = "https://image.camerounmaison.com/"
 _WEBP_B2_PREFIX_RE = re.compile(r"^https?://[^/]+/file/camerounmaison-images/", re.IGNORECASE)
 
@@ -232,10 +232,10 @@ class ExcelManager:
     @classmethod
     def _ensure_columns(cls, ws: openpyxl.worksheet.worksheet.Worksheet) -> Tuple[Dict[str, int], bool]:
         """
-        Repère les colonnes existantes ('Dossier', 'Statut', 'camerounmaison-images',
+        Repère les colonnes existantes ('Dossier', 'Statut', 'camerounmaison-image',
         'Image_1'..'Image_10', 'Video_1'..'Video_5') sans jamais supprimer ni écraser
         les autres colonnes du fichier Excel.
-        Crée celles qui manquent, en plaçant toujours 'camerounmaison-images' juste après 'Statut'.
+        Crée celles qui manquent, en plaçant toujours 'camerounmaison-image' juste après 'Statut'.
         """
         col_map: Dict[str, int] = {}
         max_col = max(ws.max_column or 1, 1)
@@ -250,7 +250,7 @@ class ExcelManager:
                 col_map["Dossier"] = col_idx
             elif norm in ("statut", "status", "état", "etat") and "Statut" not in col_map:
                 col_map["Statut"] = col_idx
-            elif norm in (WEBP_COLUMN.lower(), "camerounmaison-image") and WEBP_COLUMN not in col_map:
+            elif norm in (WEBP_COLUMN.lower(), "camerounmaison-images") and WEBP_COLUMN not in col_map:
                 col_map[WEBP_COLUMN] = col_idx
                 if str(raw_val).strip() != WEBP_COLUMN:
                     ws.cell(row=1, column=col_idx, value=WEBP_COLUMN)

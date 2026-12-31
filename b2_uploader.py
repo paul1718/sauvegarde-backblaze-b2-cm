@@ -11,7 +11,10 @@ from b2sdk.v2 import InMemoryAccountInfo, B2Api
 from b2sdk.v2.exception import B2Error
 
 from image_optimizer import (
+    ALL_OPTIMIZED_VARIANTS,
     WEBP_VARIANTS,
+    JPEG_VARIANT,
+    make_variant_b2_key,
     make_webp_b2_key,
     convert_image_to_webp_variants,
 )
@@ -518,8 +521,9 @@ class B2UploaderService:
             if k not in local_keys_sizes
         ]
 
-        # Détection des différences sur le deuxième bucket WebP (si activé)
-        # Seules les 10 premières images situées à la racine du dossier d'origine sont converties en WebP (3 tailles)
+        # Détection des différences sur le deuxième bucket (si activé)
+        # Seules les 10 premières images situées à la racine du dossier d'origine sont converties
+        # en 4 variantes : _400.webp, _800.webp, _1600.webp et _1200.jpg (1200x630 sRGB)
         webp_target_keys: Set[str] = set()
         expected_webp_keys: Set[str] = set()
         if self.webp_bucket is not None:
@@ -527,8 +531,10 @@ class B2UploaderService:
             for local_path, b2_key, is_root in eligible_files:
                 if is_root and local_path.suffix.lower() in IMAGE_EXTENSIONS:
                     webp_target_keys.add(b2_key)
-                    for profile in WEBP_VARIANTS:
-                        expected_webp_keys.add(make_webp_b2_key(b2_key, profile["suffix"]))
+                    for profile in ALL_OPTIMIZED_VARIANTS:
+                        expected_webp_keys.add(
+                            make_variant_b2_key(b2_key, profile["suffix"], ext=profile["ext"])
+                        )
                     root_img_count += 1
                     if root_img_count >= MAX_ROOT_IMAGES:
                         break
@@ -616,7 +622,8 @@ class B2UploaderService:
 
         root_image_links: List[str] = []
         root_video_links: List[str] = []
-        webp_image_links: List[str] = []
+        webp_only_links: List[str] = []
+        jpeg_image_links: List[str] = []
         total_files = len(eligible_files)
         total_bytes = 0
 
@@ -648,42 +655,49 @@ class B2UploaderService:
 
             root_updated = False
 
-            # Génération et envoi des 3 variantes WebP (400px, 800px, 1600px) dans le deuxième bucket
-            # uniquement pour les 10 premières images situées à la racine du dossier d'origine
+            # Génération et envoi des 4 variantes (_400.webp, _800.webp, _1600.webp, _1200.jpg)
+            # dans le deuxième bucket uniquement pour les 10 premières images racine
             if self.webp_bucket is not None and b2_key in webp_target_keys:
                 if not already_present:
-                    needed_suffixes = {p["suffix"] for p in WEBP_VARIANTS}
+                    needed_suffixes = {p["suffix"] for p in ALL_OPTIMIZED_VARIANTS}
                 else:
                     needed_suffixes = {
                         p["suffix"]
-                        for p in WEBP_VARIANTS
+                        for p in ALL_OPTIMIZED_VARIANTS
                         if (
-                            make_webp_b2_key(b2_key, p["suffix"]) not in existing_webp_b2
-                            or make_webp_b2_key(b2_key, p["suffix"]) in duplicate_webp_keys
+                            make_variant_b2_key(b2_key, p["suffix"], ext=p["ext"]) not in existing_webp_b2
+                            or make_variant_b2_key(b2_key, p["suffix"], ext=p["ext"]) in duplicate_webp_keys
                         )
                     }
 
-                uploaded_webp_urls: Dict[str, str] = {}
+                uploaded_variant_urls: Dict[str, str] = {}
                 if needed_suffixes:
                     try:
-                        variants = convert_image_to_webp_variants(local_path, only_suffixes=needed_suffixes)
+                        variants = convert_image_to_webp_variants(
+                            local_path,
+                            only_suffixes=needed_suffixes,
+                            include_jpeg=True,
+                        )
                         summary_parts: List[str] = []
                         for var in variants:
                             self._check_pause_and_stop()
-                            webp_key = make_webp_b2_key(b2_key, var["suffix"])
-                            webp_url = self._upload_bytes_resilient(
+                            variant_key = make_variant_b2_key(b2_key, var["suffix"], ext=var["ext"])
+                            variant_url = self._upload_bytes_resilient(
                                 data=var["data"],
-                                b2_key=webp_key,
-                                content_type="image/webp",
-                                display_name=f"{local_path.name} ({var['label']} {var['max_dim']}px)",
+                                b2_key=variant_key,
+                                content_type=var["content_type"],
+                                display_name=f"{local_path.name} ({var['label']} {var['width']}x{var['height']})",
                             )
-                            uploaded_webp_urls[var["suffix"]] = webp_url
-                            summary_parts.append(
-                                f"{var['max_dim']}px ({format_size(len(var['data']))})"
+                            uploaded_variant_urls[var["suffix"]] = variant_url
+                            dim_tag = (
+                                f"{var['width']}x{var['height']} JPG"
+                                if var["ext"] == ".jpg"
+                                else f"{var['max_dim']}px WebP"
                             )
+                            summary_parts.append(f"{dim_tag} ({format_size(len(var['data']))})")
                         if summary_parts:
                             self._log(
-                                f"    ↳ WebP [{self.webp_bucket_name}] : {local_path.name} → "
+                                f"    ↳ Variantes [{self.webp_bucket_name}] : {local_path.name} → "
                                 + ", ".join(summary_parts),
                                 "SUCCESS",
                             )
@@ -691,21 +705,32 @@ class B2UploaderService:
                         raise
                     except Exception as e:
                         self._log(
-                            f"    ⚠ Conversion/envoi WebP impossible pour '{local_path.name}' : {e}",
+                            f"    ⚠ Conversion/envoi WebP/JPEG impossible pour '{local_path.name}' : {e}",
                             "WARN",
                         )
 
-                # Collecte ordonnée des 3 liens WebP (_400, _800, _1600) pour la colonne Excel 'camerounmaison-images'
+                # Collecte ordonnée des 3 liens WebP (_400, _800, _1600)
                 for profile in WEBP_VARIANTS:
                     suffix = profile["suffix"]
-                    webp_key = make_webp_b2_key(b2_key, suffix)
-                    if suffix in uploaded_webp_urls:
-                        webp_image_links.append(uploaded_webp_urls[suffix])
+                    webp_key = make_variant_b2_key(b2_key, suffix, ext=profile["ext"])
+                    if suffix in uploaded_variant_urls:
+                        webp_only_links.append(uploaded_variant_urls[suffix])
                         root_updated = True
                     elif webp_key in existing_webp_b2:
                         raw_webp_url = self.webp_bucket.get_download_url(webp_key)
-                        webp_image_links.append(format_webp_public_url(raw_webp_url, self.webp_bucket_name))
+                        webp_only_links.append(format_webp_public_url(raw_webp_url, self.webp_bucket_name))
                         root_updated = True
+
+                # Collecte ordonnée du lien JPEG 1200x630 (_1200.jpg)
+                jpeg_suffix = JPEG_VARIANT["suffix"]
+                jpeg_key = make_variant_b2_key(b2_key, jpeg_suffix, ext=JPEG_VARIANT["ext"])
+                if jpeg_suffix in uploaded_variant_urls:
+                    jpeg_image_links.append(uploaded_variant_urls[jpeg_suffix])
+                    root_updated = True
+                elif jpeg_key in existing_webp_b2:
+                    raw_jpeg_url = self.webp_bucket.get_download_url(jpeg_key)
+                    jpeg_image_links.append(format_webp_public_url(raw_jpeg_url, self.webp_bucket_name))
+                    root_updated = True
 
             if is_root:
                 if ext in IMAGE_EXTENSIONS and len(root_image_links) < MAX_ROOT_IMAGES:
@@ -718,10 +743,37 @@ class B2UploaderService:
                 root_video_links.append(url)
                 root_updated = True
 
+            # Cellule 'camerounmaison-image' : toutes les 3 tailles WebP + la 1ère image JPEG (_1200.jpg)
+            camerounmaison_links = list(webp_only_links)
+            if jpeg_image_links:
+                camerounmaison_links.append(jpeg_image_links[0])
+
+            # 10 colonnes suivantes (Image_1..Image_10) : les 10 premières images JPEG (_1200.jpg) en ordre
+            excel_image_links = (
+                jpeg_image_links[:MAX_ROOT_IMAGES]
+                if self.webp_bucket is not None
+                else root_image_links[:MAX_ROOT_IMAGES]
+            )
+
             if on_file_uploaded:
                 on_file_uploaded(file_size, local_path, b2_key, url)
 
             if (root_updated or idx == total_files) and on_root_links_updated:
-                on_root_links_updated(root_image_links, root_video_links, webp_image_links, idx, total_files)
+                on_root_links_updated(excel_image_links, root_video_links, camerounmaison_links, idx, total_files)
 
-        return root_image_links, root_video_links, webp_image_links, total_files, total_bytes, sync_state
+        final_camerounmaison_links = list(webp_only_links)
+        if jpeg_image_links:
+            final_camerounmaison_links.append(jpeg_image_links[0])
+        final_excel_image_links = (
+            jpeg_image_links[:MAX_ROOT_IMAGES]
+            if self.webp_bucket is not None
+            else root_image_links[:MAX_ROOT_IMAGES]
+        )
+        return (
+            final_excel_image_links,
+            root_video_links,
+            final_camerounmaison_links,
+            total_files,
+            total_bytes,
+            sync_state,
+        )

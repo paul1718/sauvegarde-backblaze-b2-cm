@@ -1358,7 +1358,7 @@ class BackblazeUploaderApp(ctk.CTk):
             self._queue_log(f"Fichier Excel     : {source_excel}", "INFO")
             self._queue_log(f"Bucket Principal  : {bucket_name}", "INFO")
             self._queue_log(
-                f"Bucket WebP (2e)  : {webp_bucket_name if webp_bucket_name else 'Désactivé'} (10 premières photos racine — 400px / 800px / 1600px)",
+                f"Bucket WebP/JPEG (2e) : {webp_bucket_name if webp_bucket_name else 'Désactivé'} (10 premières photos racine — 400/800/1600px WebP + 1200x630 JPG)",
                 "INFO",
             )
             self._queue_log(

@@ -14,14 +14,22 @@ from openpyxl.utils import get_column_letter
 
 WEBP_COLUMN: str = "camerounmaison-image"
 WEBP_PUBLIC_BASE_URL: str = "https://image.camerounmaison.com/"
-_WEBP_B2_PREFIX_RE = re.compile(r"^https?://[^/]+/file/camerounmaison-images/", re.IGNORECASE)
+_IMAGE_B2_PREFIX_RE = re.compile(
+    r"^https?://[^/]+/file/(?:camerounmaison-images|Toutes-les-photos-CM)/",
+    re.IGNORECASE,
+)
 
 
-def _rewrite_webp_url_for_excel(url: str) -> str:
+def _rewrite_image_url_for_excel(url: str) -> str:
+    """
+    Remplace le préfixe Backblaze B2 ('https://f005.backblazeb2.com/file/Toutes-les-photos-CM/'
+    ou 'https://f005.backblazeb2.com/file/camerounmaison-images/') par 'https://image.camerounmaison.com/'
+    pour toutes les images inscrites dans Excel.
+    """
     clean = str(url).strip()
     if not clean:
         return ""
-    return _WEBP_B2_PREFIX_RE.sub(WEBP_PUBLIC_BASE_URL, clean, count=1)
+    return _IMAGE_B2_PREFIX_RE.sub(WEBP_PUBLIC_BASE_URL, clean, count=1)
 
 MEDIA_COLUMNS: List[str] = (
     [f"Image_{i}" for i in range(1, 11)]
@@ -203,7 +211,8 @@ class ExcelManager:
             img_links = wal_data.get("image_links")
             if isinstance(img_links, list):
                 for i in range(1, 11):
-                    val = img_links[i - 1] if (i - 1) < len(img_links) else ""
+                    raw_val = img_links[i - 1] if (i - 1) < len(img_links) else ""
+                    val = _rewrite_image_url_for_excel(raw_val) if raw_val else ""
                     ws.cell(row=target_row, column=col_map[f"Image_{i}"], value=val if val else None)
 
             vid_links = wal_data.get("video_links")
@@ -215,7 +224,7 @@ class ExcelManager:
             webp_links = wal_data.get("webp_links")
             if isinstance(webp_links, list):
                 joined_webp = ",".join(
-                    rewritten for u in webp_links if (rewritten := _rewrite_webp_url_for_excel(u))
+                    rewritten for u in webp_links if (rewritten := _rewrite_image_url_for_excel(u))
                 )
                 ws.cell(row=target_row, column=col_map[WEBP_COLUMN], value=joined_webp if joined_webp else None)
 
@@ -470,7 +479,7 @@ class ExcelManager:
 
         if webp_links is not None:
             joined_webp = ",".join(
-                rewritten for u in webp_links if (rewritten := _rewrite_webp_url_for_excel(u))
+                rewritten for u in webp_links if (rewritten := _rewrite_image_url_for_excel(u))
             )
             webp_cell = ws.cell(row=target_row, column=col_map[WEBP_COLUMN])
             if (webp_cell.value or "") != joined_webp:
@@ -478,7 +487,8 @@ class ExcelManager:
 
         for i in range(1, 11):
             col_idx = col_map[f"Image_{i}"]
-            new_val = image_links[i - 1] if (i - 1) < len(image_links) else ""
+            raw_val = image_links[i - 1] if (i - 1) < len(image_links) else ""
+            new_val = _rewrite_image_url_for_excel(raw_val) if raw_val else ""
             cell = ws.cell(row=target_row, column=col_idx)
             if (cell.value or "") != new_val:
                 cell.value = new_val if new_val != "" else None

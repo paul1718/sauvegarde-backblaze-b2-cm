@@ -1,7 +1,7 @@
 {
-    "version": "1.7.0",
-    "published_at": "2026-12-31",
-    "description": "Ajout de la 4e variante JPEG 1200x630 center-crop sRGB (_1200.jpg, Content-Type: image/jpeg, 120-250 Ko) pour Facebook/Pabbly Connect, regroupement des 3 WebP + 1er JPEG dans 'camerounmaison-image' et placement des 10 premiers JPEG dans Image_1..Image_10.",
+    "version": "1.7.1",
+    "published_at": "2027-01-01",
+    "description": "Remplacement automatique de 'https://f005.backblazeb2.com/file/Toutes-les-photos-CM' (et 'camerounmaison-images') par 'https://image.camerounmaison.com' pour toutes les images inscrites dans Excel, et rattrapage vérifié des 4èmes images _1200.jpg manquantes.",
     "files": [
         "version.json",
         "app.py",

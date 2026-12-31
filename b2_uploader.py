@@ -61,13 +61,15 @@ def normalize_b2_url(raw_url: str) -> str:
 
 def format_webp_public_url(raw_url: str, bucket_name: str = "camerounmaison-images") -> str:
     """
-    Normalise l'URL d'une image WebP et remplace le préfixe Backblaze B2
-    (ex: 'https://f005.backblazeb2.com/file/camerounmaison-images/')
+    Normalise l'URL d'une image et remplace le préfixe Backblaze B2
+    (ex: 'https://f005.backblazeb2.com/file/camerounmaison-images/' ou
+    'https://f005.backblazeb2.com/file/Toutes-les-photos-CM/')
     par 'https://image.camerounmaison.com/'.
     """
     normalized = normalize_b2_url(raw_url)
-    target_bucket = (bucket_name or "camerounmaison-images").strip()
-    pattern = rf"^https?://[^/]+/file/{re.escape(target_bucket)}/"
+    buckets = {b.strip() for b in (bucket_name, "camerounmaison-images", "Toutes-les-photos-CM") if b and b.strip()}
+    buckets_pattern = "|".join(re.escape(b) for b in buckets)
+    pattern = rf"^https?://[^/]+/file/(?:{buckets_pattern})/"
     return re.sub(pattern, WEBP_PUBLIC_BASE_URL, normalized, count=1, flags=re.IGNORECASE)
 
 

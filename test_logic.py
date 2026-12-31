@@ -557,12 +557,34 @@ def run_tests() -> None:
                 f"{key}: poids {size_kb:.1f} Ko dépasse la cible max ({max_kb} Ko)"
             )
 
-        # Vérifier aussi que le préfixe exact f005.backblazeb2.com/file/camerounmaison-images/ est bien remplacé
+        # Vérifier aussi que les préfixes f005.backblazeb2.com/file/camerounmaison-images/ ET Toutes-les-photos-CM/ sont remplacés
         from b2_uploader import format_webp_public_url
         sample_f005 = "https://f005.backblazeb2.com/file/camerounmaison-images/TV_888 - Villa Bastos/photo_1_400.webp"
         assert format_webp_public_url(sample_f005) == (
             "https://image.camerounmaison.com/TV_888%20-%20Villa%20Bastos/photo_1_400.webp"
         )
+        sample_toutes = "https://f005.backblazeb2.com/file/Toutes-les-photos-CM/TV_888 - Villa Bastos/photo_1.jpg"
+        assert format_webp_public_url(sample_toutes) == (
+            "https://image.camerounmaison.com/TV_888%20-%20Villa%20Bastos/photo_1.jpg"
+        )
+        # Vérification dans ExcelManager : une URL Toutes-les-photos-CM passée dans Image_1 est bien réécrite vers https://image.camerounmaison.com/
+        ExcelManager.update_row_links(
+            excel_path=str(excel_webp_path),
+            row_index=2,
+            dossier_name="TV_888 - Villa Bastos",
+            image_links=[sample_toutes],
+            video_links=vids_dual,
+            status="Terminé",
+            webp_links=webps_dual,
+        )
+        wb_rw = openpyxl.load_workbook(excel_webp_path)
+        ws_rw = wb_rw.active
+        cm_rw, _ = ExcelManager._ensure_columns(ws_rw)
+        tr_rw = ExcelManager._find_target_row(ws_rw, cm_rw["Dossier"], 2, "TV_888 - Villa Bastos")
+        assert ws_rw.cell(row=tr_rw, column=cm_rw["Image_1"]).value == (
+            "https://image.camerounmaison.com/TV_888 - Villa Bastos/photo_1.jpg"
+        )
+        wb_rw.close()
 
         # 8b) Régression : une petite photo source (ex: 720x540 ou 800x600) doit aussi produire
         #     4 variantes STRICTEMENT distinctes (400px, 800px, 1600px WebP + 1200x630 JPG) !
@@ -613,6 +635,23 @@ def run_tests() -> None:
         assert "TV_888 - Villa Bastos/photo_11_1600.webp" in webp_bucket.files
         assert "TV_888 - Villa Bastos/photo_11_1200.jpg" in webp_bucket.files
         assert webps_del[-1].endswith("photo_2_1200.jpg")
+
+        # Cas où les 3 WebP existent déjà sur B2 mais la 4ème image (_1200.jpg) n'a PAS encore été générée :
+        # doit générer et envoyer UNIQUEMENT les 10 fichiers _1200.jpg manquants (Content-Type: image/jpeg) !
+        for k in list(webp_bucket.files.keys()):
+            if k.endswith("_1200.jpg"):
+                webp_bucket.files.pop(k, None)
+                webp_bucket.payloads.pop(k, None)
+                webp_bucket.content_types.pop(k, None)
+        primary_bucket.upload_calls.clear()
+        webp_bucket.upload_calls.clear()
+        imgs_only_jpg, _, webps_only_jpg, _, _, state_only_jpg = uploader_dual.upload_folder(webp_test_dir)
+        assert state_only_jpg == "updated"
+        assert len(primary_bucket.upload_calls) == 0, "Les originaux déjà présents ne doivent pas être re-téléversés !"
+        assert len(webp_bucket.upload_calls) == 10, f"Seules les 10 images _1200.jpg manquantes doivent être générées, obtenu {len(webp_bucket.upload_calls)}"
+        assert all(k.endswith("_1200.jpg") for k in webp_bucket.upload_calls)
+        assert all(webp_bucket.content_types[k] == "image/jpeg" for k in webp_bucket.upload_calls)
+        assert len(imgs_only_jpg) == 10 and len(webps_only_jpg) == 31
 
         # Cas où le dossier est déjà sur le 1er bucket mais absent du 2e bucket -> génère les 40 variantes sans re-téléverser sur le 1er bucket
         webp_bucket.files.clear()

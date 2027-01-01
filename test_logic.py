@@ -19,10 +19,11 @@ from generate_icon import create_app_icon
 
 
 class FakeB2FileVersion:
-    def __init__(self, file_name: str, size: int, file_id: str) -> None:
+    def __init__(self, file_name: str, size: int, file_id: str, content_type: str = "") -> None:
         self.file_name = file_name
         self.size = size
         self.id_ = file_id
+        self.content_type = content_type
 
 
 class FakeB2Bucket:
@@ -57,7 +58,7 @@ class FakeB2Bucket:
         content_type: str = "b2/x-auto",
     ) -> FakeB2FileVersion:
         sz = len(data_bytes)
-        fv = FakeB2FileVersion(file_name, sz, f"id_{len(self.files) + 1}")
+        fv = FakeB2FileVersion(file_name, sz, f"id_{len(self.files) + 1}", content_type=content_type)
         self.files[file_name] = fv
         self.payloads[file_name] = data_bytes
         self.content_types[file_name] = content_type
@@ -604,13 +605,18 @@ def run_tests() -> None:
         assert by_suffix["_400"]["data"] != by_suffix["_800"]["data"]
 
         # 8c) Auto-réparation : si _800 et _1600 avaient la même taille sur B2, upload_folder régénère _1600
+        #     et si un _1200.jpg avait un mauvais Content-Type (application/octet-stream), il est ré-uploadé en image/jpeg
         k800_p1 = "TV_888 - Villa Bastos/photo_1_800.webp"
         k1600_p1 = "TV_888 - Villa Bastos/photo_1_1600.webp"
+        k1200_p1 = "TV_888 - Villa Bastos/photo_1_1200.jpg"
         webp_bucket.files[k1600_p1].size = webp_bucket.files[k800_p1].size
+        webp_bucket.files[k1200_p1].content_type = "application/octet-stream"
         webp_bucket.upload_calls.clear()
         _, _, _, _, _, state_repair = uploader_dual.upload_folder(webp_test_dir)
         assert state_repair == "updated"
         assert k1600_p1 in webp_bucket.upload_calls, "La variante _1600 identique à _800 doit être auto-réparée !"
+        assert k1200_p1 in webp_bucket.upload_calls, "Un _1200.jpg en application/octet-stream doit être ré-uploadé !"
+        assert webp_bucket.content_types[k1200_p1] == "image/jpeg", "Le Content-Type réparé doit être image/jpeg !"
 
         # Re-lancement sans modification : 0 nouvel upload sur les deux buckets, mais les 31 URLs + 10 JPEG sont toujours retournées
         primary_bucket.upload_calls.clear()

@@ -1,7 +1,7 @@
 {
-    "version": "1.7.1",
+    "version": "1.7.2",
     "published_at": "2027-01-01",
-    "description": "Remplacement automatique de 'https://f005.backblazeb2.com/file/Toutes-les-photos-CM' (et 'camerounmaison-images') par 'https://image.camerounmaison.com' pour toutes les images inscrites dans Excel, et rattrapage vérifié des 4èmes images _1200.jpg manquantes.",
+    "description": "Garantie stricte Content-Type: image/jpeg sur tous les fichiers _1200.jpg (y compris auto-réparation des fichiers déjà présents sur B2 en application/octet-stream).",
     "files": [
         "version.json",
         "app.py",

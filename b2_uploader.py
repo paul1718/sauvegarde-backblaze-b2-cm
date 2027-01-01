@@ -321,6 +321,7 @@ class B2UploaderService:
                 existing[file_version.file_name] = {
                     "size": int(file_version.size),
                     "file_id": str(file_version.id_),
+                    "content_type": str(getattr(file_version, "content_type", "") or "").lower(),
                 }
         except Exception:
             pass
@@ -357,10 +358,18 @@ class B2UploaderService:
                 if self.webp_bucket is None:
                     self.connect(max_auth_retries=5)
 
+                lower_key = b2_key.lower()
+                if lower_key.endswith((".jpg", ".jpeg")):
+                    effective_ct = "image/jpeg"
+                elif lower_key.endswith(".webp"):
+                    effective_ct = "image/webp"
+                else:
+                    effective_ct = content_type
+
                 self.webp_bucket.upload_bytes(
                     data_bytes=data,
                     file_name=b2_key,
-                    content_type=content_type,
+                    content_type=effective_ct,
                 )
                 raw_url = self.webp_bucket.get_download_url(b2_key)
                 return format_webp_public_url(raw_url, self.webp_bucket_name)
@@ -541,14 +550,16 @@ class B2UploaderService:
                     if root_img_count >= MAX_ROOT_IMAGES:
                         break
 
-        # Détecte aussi d'éventuelles variantes WebP déjà sur B2 ayant la même taille exacte (_800 == _1600 ou _400 == _800)
-        # afin de les regénérer automatiquement avec les vraies dimensions distinctes.
+        # Détecte aussi d'éventuelles variantes déjà sur B2 à réparer :
+        # 1) Doublons de taille (_800 == _1600 ou _400 == _800)
+        # 2) Mauvais en-tête MIME (ex: _1200.jpg enregistré en application/octet-stream au lieu de image/jpeg)
         duplicate_webp_keys: Set[str] = set()
         if self.webp_bucket is not None:
             for b2_key in webp_target_keys:
                 k400 = make_webp_b2_key(b2_key, "_400")
                 k800 = make_webp_b2_key(b2_key, "_800")
                 k1600 = make_webp_b2_key(b2_key, "_1600")
+                k1200 = make_variant_b2_key(b2_key, JPEG_VARIANT["suffix"], ext=JPEG_VARIANT["ext"])
                 if (
                     k800 in existing_webp_b2
                     and k1600 in existing_webp_b2
@@ -561,6 +572,10 @@ class B2UploaderService:
                     and existing_webp_b2[k400]["size"] == existing_webp_b2[k800]["size"]
                 ):
                     duplicate_webp_keys.add(k800)
+                if k1200 in existing_webp_b2:
+                    ct_1200 = existing_webp_b2[k1200].get("content_type", "")
+                    if ct_1200 and ct_1200 != "image/jpeg":
+                        duplicate_webp_keys.add(k1200)
 
         missing_webp_keys = [
             k for k in expected_webp_keys if (k not in existing_webp_b2 or k in duplicate_webp_keys)
